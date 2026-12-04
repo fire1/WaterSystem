@@ -45,7 +45,7 @@ private:
   uint16_t beatLedLast = 0;
   bool isInit = true;
   bool isDaytime = true;
-  bool isLowTemp = false;
+  bool leakAnnounced = false;
   bool isWarnDaytime = false;
   bool isWarnLowTemp = false;
   bool isWarnAtNorm = false;
@@ -54,13 +54,6 @@ private:
   unsigned long nextToOff = 0;
 
   String warnCase = "";
-
-  unsigned long getWellWorkTimer() {
-    if (!this->activeMode)
-      return 0;
-
-    return this->activeMode->getWellTimer();
-  }
 
 public:
   Rule(Read *rd, Time *tm, Buzz *tn, Data *mdW, Data *mdM)
@@ -247,36 +240,6 @@ private:
     return this->isDaytime;
   }
 
-  /**
-   * When temperature is too low to pump will return true
-   */
-  bool checkLowTemp() {
-
-    //
-    // Verify the clock is connected in order to check the temperature.
-    if (!time->isConn()) {
-      this->isLowTemp = false; // Reset back to default
-      return true;
-    }
-
-    if (spanLg.active()) {
-
-      if (time->getTemp() < OPT_PROTECT_COLD) {
-        this->isLowTemp = true; // it is too cold to run....
-        //
-        //  last runtime is below 2 hours, (pump head still hot).
-        if ((getWellWorkTimer()) < 7200000)
-          this->isLowTemp = false;
-
-      } else
-        this->isLowTemp = false;
-    }
-
-    //
-    // Returns last resolve state
-    return this->isLowTemp;
-  }
-
   /** @deprecated Moved to Mode
    * Controls well pump
    * @brief Function to protect from overtime for well pump
@@ -352,10 +315,16 @@ private:
 
     mainTank::leakWatch.tick(level, ctrlMain.isOn(), millis(), hour);
 
-    if (!mainTank::leakWatch.isAlarm())
+    if (!mainTank::leakWatch.isAlarm()) {
+      this->leakAnnounced = false;
       return;
+    }
 
-    setWarn(F("MAIN TANK LEAK! "));
+    if (!this->leakAnnounced) {
+      this->leakAnnounced = true;
+      setWarn(F("MAIN TANK LEAK! "));
+    }
+
     if (spanLg.active()) {
       buzz->leakAlarm();
       dbg(F("[LEAK] steady drain main="));

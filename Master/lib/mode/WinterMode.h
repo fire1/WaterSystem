@@ -13,6 +13,9 @@
 #define MAX_BREAK_TIME 2160 // 36 hours
 
 class WinterMode : public Mode {
+  bool warnedHouseLow = false;
+  bool warnedFreeze = false;
+
 public:
   WinterMode() {}
 
@@ -44,7 +47,6 @@ public:
     // A) EMERGENCY: House tank is low
     if (mainLevel > MAIN_DRAIN_LIMIT) {
       breakTimeInterval = MIN_BREAK_TIME;
-      this->setWarn(F("HOUSE WATER LOW "));
     }
     // B) FREEZE PROTECTION: Water near 0°C
     else if (waterTemp < 1.0) {
@@ -53,9 +55,7 @@ public:
 
       // CRITICAL: Force start ONLY if system is NOT busy (Power Safety)
       if (waterTemp < 0 && !systemBusy) {
-        ctrlWell.setOn(true); // enters in infinity loop until temp rises
-        //                "1234567890123456"
-        this->setWarn(F("WELL FREEZING!!!"));
+        ctrlWell.setOn(true); // force circulation until the water warms
       }
 
       float volumeFactor = (float)realRise / 5.0;
@@ -87,6 +87,13 @@ public:
 
     // Final Power Safety Check: If we calculated a start now but system is
     // busy, the pumpWell method handles the timing, but we log it.
+
+    this->warnEdge(this->warnedHouseLow, mainLevel > MAIN_DRAIN_LIMIT,
+                   F("HOUSE WATER LOW "));
+    this->warnEdge(this->warnedFreeze,
+                   mainLevel <= MAIN_DRAIN_LIMIT && waterTemp < 0.0f &&
+                       !systemBusy,
+                   F("WELL FREEZING!!!"));
 
     return RunWell{finalRuntime, breakTimeInterval};
   }

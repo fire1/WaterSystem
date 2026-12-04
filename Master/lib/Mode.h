@@ -48,6 +48,8 @@ private:
 
   struct MainState {
     bool on = false;
+    bool hasStopped = false;
+    unsigned long lastStop = 0;
     unsigned long start = 0;
     bool overtimeArmed = false;
   };
@@ -57,6 +59,14 @@ private:
   WellState wellState;
   MainState mainState;
   String warnMessage = "";
+  bool warnWellFault = false;
+  bool warnCold = false;
+#ifdef OPT_DAYTIME_WELL
+  bool warnDay = false;
+#endif
+#ifdef OPT_NIGHTTIME_WELL
+  bool warnNight = false;
+#endif
 
   unsigned long nextToOn = 0;
   unsigned long nextToOff = 0;
@@ -207,12 +217,12 @@ protected:
     }
 
     if (ctrlWell.isFailure()) {
-      if (spanLg.active()) {
-        setWarn(F("WELL pump FAULT"));
+      this->warnEdge(this->warnWellFault, true, F("WELL pump FAULT"));
+      if (spanLg.active())
         dbgLn(F("[CTRL] /Well/ has failure!"));
-      }
       return;
     }
+    this->warnEdge(this->warnWellFault, false, F("WELL pump FAULT"));
     //
     // Data is not ready, brake the function
     if (!ctrlWell.isOn() &&
@@ -262,6 +272,11 @@ protected:
     }
 
     if (!ctrlMain.isOn() && !ctrlWell.isOn() && read->atNorm()) {
+      if (this->mainIsColdBlocked()) {
+        this->warnEdge(this->warnCold, true, F("Too cold to run!"));
+        return;
+      }
+
       read->startWorkRead();
 
       wellTopOff::state.resetOnMainStart();
@@ -272,6 +287,7 @@ protected:
       dbgLn();
 
       ctrlMain.setOn(true);
+      this->mainState.on = true;
     }
   }
 
@@ -345,32 +361,67 @@ protected:
     // Check well for daytime
 #ifdef OPT_DAYTIME_WELL
     if (!time->isDaytime()) {
-      setWarn(F("Not a daytime!  "));
+      this->warnEdge(this->warnDay, true, F("Not a daytime!  "));
       return true;
     }
+    this->warnEdge(this->warnDay, false, F("Not a daytime!  "));
 #endif
     //
     // Check well for nighttime, not ready.
 #ifdef OPT_NIGHTTIME_WELL
     if (time->isDaytime()) {
-      setWarn(F("Not a nighttime!"));
+      this->warnEdge(this->warnNight, true, F("Not a nighttime!"));
       return true;
     }
-#endif
-    //
-    // Check well for low temp
-#ifdef OPT_PROTECT_COLD
-    if (time->isConn() && time->getTemp() < OPT_PROTECT_COLD) {
-      //
-      //  last runtime is below 2 hours, (pump head still hot).
-      if ((getWellTimer()) > 7200000) {
-        setWarn(F("Too cold to run!"));
-        return true;
-      }
-    }
+    this->warnEdge(this->warnNight, false, F("Not a nighttime!"));
 #endif
 
     return false; // default state of the function
+  }
+
+  /**
+   * Air is below OPT_PROTECT_COLD and the main pump has been idle long
+   * enough that the head is no longer warm. First 2 hours after boot
+   * (no stop recorded yet) are treated as still warm.
+   */
+  bool mainIsColdBlocked() {
+#ifdef OPT_PROTECT_COLD
+    if (this->time == nullptr || !this->time->isConn())
+      return false;
+    if (this->time->getTemp() >= OPT_PROTECT_COLD)
+      return false;
+
+    const unsigned long idle = this->mainState.hasStopped
+                                   ? (millis() - this->mainState.lastStop)
+                                   : millis();
+    return idle > 7200000UL;
+#else
+    return false;
+#endif
+  }
+
+  /**
+   * Announces a warning once while `active` stays true, and arms again
+   * after it clears. One-shot events keep using setWarn().
+   */
+  void warnEdge(bool &held, bool active, const __FlashStringHelper *msg) {
+    if (!active) {
+      held = false;
+      return;
+    }
+    if (held)
+      return;
+    held = true;
+    this->setWarn(msg);
+  }
+
+  void trackMainRun() {
+    const bool on = ctrlMain.isOn();
+    if (this->mainState.on && !on) {
+      this->mainState.lastStop = millis();
+      this->mainState.hasStopped = true;
+    }
+    this->mainState.on = on;
   }
 
   void setWarn(const __FlashStringHelper *msg) {
@@ -609,6 +660,9 @@ public:
     if (runWell.runtime > 0 && runWell.breaktime > 0)
       this->pumpWell(runWell.runtime, runWell.breaktime);
 
+    if (!this->mainIsColdBlocked())
+      this->warnEdge(this->warnCold, false, F("Too cold to run!"));
+
     if (!ctrlMain.isOn()) {
       if (this->main(read))
         this->pumpMain();
@@ -621,6 +675,8 @@ public:
       ctrlWell.setOn(false);
       dbgLn(F("[CTRL] CUT OFF both pumps!"));
     }
+
+    this->trackMainRun();
   }
   // Return flash string helper so implementations can return F("...")
   virtual const __FlashStringHelper *title() = 0;

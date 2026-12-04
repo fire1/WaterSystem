@@ -21,7 +21,8 @@
 #define WELL_MEASURE_UART_47K  // Uses Serial UART to communicate with the sensor
 #define ENABLE_CMD             // Enables Serial input listener for commands
 #define ENABLE_CLOCK           // Enables DS3231 clock usage
-#define OPT_PROTECT_COLD 14        // Do not run well pump below temperature.
+#define OPT_PROTECT_COLD 14        // Do not run the main pump below this air temperature (C).
+#define OPT_DEFROST_ABOVE_C 3      // Defrost well pump stays off above OPT_PROTECT_COLD + this.
 // #define OPT_DAYTIME_WELL           // Well pump will work only at daytime.
 //#define OPT_NIGHTTIME_WELL         // Well pump will work only at night time
 //#define OPT_DAYJOB_WELL 16       // The well pump will always have at least one run per day, regardless of the tank level.
@@ -200,7 +201,7 @@ const int8_t WellDayjobHour = 16;  //Clock hour
 
 #define SuspendDisplayTime 240000  // After 4min will turn off the display.
 #define DisableSensorError 20      // How many errors will disable sensor read.
-#define WarnScreenTimeout 8000     // Time to display warning message.
+#define WarnInteractLock 5000      // Ignore buttons this long after a warning is shown.
 
 //
 // Cursor map of the menu UI
@@ -248,7 +249,7 @@ extern Span spanMx(250005);  //Loop span at 60k loops
 
 // Forward declaration of Mode class and modes array
 class Mode;
-#define MODE_COUNT  5 // Moon Tides, 3h + Moon, 3-Hour, Winter, Idle / 3d (off)
+#define MODE_COUNT  6 // Moon Tides, 3h + Moon, 1-Hour, 3-Hour, Defrost, Idle / 3d
 extern Mode* modes[MODE_COUNT];
 
 #include "Time.h"
@@ -261,11 +262,11 @@ extern Mode* modes[MODE_COUNT];
 #include "Draw.h"
 //
 // Include mode implementations
-#include "mode/WinterMode.h"
 #include "mode/D1FillMode.h"
 #include "mode/FasterMode.h"
 #include "mode/HourlyMode.h"
 #include "mode/Hours3Mode.h"
+#include "mode/DefrostMode.h"
 #include "mode/Hours4Mode.h"
 #include "mode/PidRunMode.h"
 #include "mode/PidTnkMode.h"

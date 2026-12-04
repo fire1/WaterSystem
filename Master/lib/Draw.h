@@ -15,9 +15,12 @@ private:
     Read *read;
 
     AsyncDelay sleepLed;
-    AsyncDelay warnTimeout;
+    AsyncDelay warnLock;
 
     String warnMsg;
+    String latchedMsg;
+    uint8_t latchedIndex = 0;
+    bool warnLatched = false;
 
     enum HoldState {
         None = 0,
@@ -108,10 +111,16 @@ private:
     }
 
     /**
-      * Handles user general input
-        */
-    void input() {
+     * Warning just woke the screen: swallow buttons so they neither
+     * navigate away nor count as activity that resets idle sleep.
+     */
+    bool warnInputLocked() {
+        return this->isWarn && !this->warnLock.isExpired();
+    }
 
+    void input() {
+        if (this->warnInputLocked())
+            return;
 
         if (!this->displayOn) {
             if (this->onClick(pinBtnOk) || this->onClick(pinBtnBack) || this->onClick(pinBtnNext) ||
@@ -259,15 +268,61 @@ private:
     }
 
     /**
-   * Resets menu when notification is displayed
-   */
-    void handleWarnMenu() {
-        if (!this->isWarn) return;
+     * Drops the one-shot latch once the warning is no longer on screen,
+     * so the next episode can be shown. While it is latched, repeat
+     * warn() calls must not restart the lock or wake the backlight.
+     */
+    void releaseWarnLatch() {
+        if (!this->warnLatched)
+            return;
 
-        if (this->warnTimeout.isExpired()) {
-            this->resetCursor();
+        if (!this->displayOn) {
+            this->warnLatched = false;
             this->isWarn = false;
+            return;
         }
+
+        if (!this->warnInputLocked() && this->cursor != this->latchedIndex)
+            this->warnLatched = false;
+    }
+
+    /**
+     * Ends the input lock. The warning page stays up until the user
+     * leaves it or the idle sleep timer turns the backlight off.
+     */
+    void handleWarnMenu() {
+        if (this->isWarn && this->warnLock.isExpired())
+            this->isWarn = false;
+    }
+
+    /**
+     * Shows a warning once. A repeat of the same page and text, while
+     * that warning is still latched, does not buzz, wake, or restart timers.
+     */
+    void presentWarn(uint8_t index, const String &msg, bool isSoundEnabled) {
+        if (this->warnLatched && this->latchedIndex == index && this->latchedMsg == msg)
+            return;
+
+        this->warnLatched = true;
+        this->latchedIndex = index;
+        this->latchedMsg = msg;
+        if (msg.length() > 0)
+            this->warnMsg = msg;
+
+        this->isWarn = true;
+        this->warnLock.start(WarnInteractLock, AsyncDelay::MILLIS);
+
+        if (!this->displayOn) {
+            this->weakUpDisplay(index);
+        } else {
+            this->cursor = index;
+            stopDisplay.restart();
+            lcd.display();
+            digitalWrite(pinBacklight, HIGH);
+        }
+
+        if (isSoundEnabled)
+            buzz->warn();
     }
 
     void handleDebug() {
@@ -382,6 +437,7 @@ public:
         this->suspendDisplay();
         this->handleSleepLed();
         this->handleWarnMenu();
+        this->releaseWarnLatch();
     }
 
     uint8_t getCursor() {
@@ -398,15 +454,7 @@ public:
        * @param isSoundEnabled
        */
     void warn(uint8_t index, bool isSoundEnabled = true) {
-        warnTimeout.start(WarnScreenTimeout, AsyncDelay::MILLIS);
-
-        if (!this->displayOn) this->weakUpDisplay(index);
-        this->cursor = index;
-        this->isWarn = true;
-
-
-        if (isSoundEnabled)
-            buzz->warn();
+        this->presentWarn(index, String(), isSoundEnabled);
     }
 
     /**
@@ -415,9 +463,9 @@ public:
        * @param msg
        */
     void warn(uint8_t index, String msg) {
-        if (!msg) return;
-        this->warnMsg = msg;
-        this->warn(index);
+        if (msg.length() == 0)
+            return;
+        this->presentWarn(index, msg, true);
     }
 
     String getWarnMsg() {

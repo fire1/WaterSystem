@@ -181,7 +181,7 @@ Final gatekeeper on top of mode intent and manual buttons.
 1. **Mutual exclusion** — well and main pumps must never run together; both stop + alarm on conflict.
 2. **Dry run / overfill** — main stops if well ≥ 90 cm or main ≤ 20 cm; well stops if main full.
 3. **Overtime fallback** — if sensors stick: well 15 min (`OPT_WELL_OVERTIME`), main 30 min (`OPT_MAIN_OVERTIME`).
-4. **Cold protection** — no well run below `OPT_PROTECT_COLD` (14 °C RTC) unless head still warm (&lt; 2 h since last run).
+4. **Cold protection** — no automatic main-pump start below `OPT_PROTECT_COLD` (14 °C RTC) unless that pump ran within the last 2 h (head still warm). The well pump is not blocked. The manual main button is unchanged.
 5. **Daytime** — optional `OPT_DAYTIME_WELL` / `OPT_NIGHTTIME_WELL` via RTC.
 6. **SSR heat** (`Heat.h`) — NTC MF52 on A9; emergency shutdown + fan on pin 2 above `stopMaxTemp` (90 °C).
 7. **Main tank leak** (`Main.h` + `Rule::handleMainLeak`) — steady-drain rate sampling; night vs day thresholds.

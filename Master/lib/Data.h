@@ -92,8 +92,12 @@ public:
     }
 
 private:
-    /** 5-mode table: Moon Tides, 3h + Moon, 3-Hour, Winter, Idle. */
-    static constexpr uint8_t MODE_LAYOUT_MARKER = 0xA6;
+    /** 6-mode table: Moon Tides, 3h + Moon, 1-Hour, 3-Hour, Defrost, Idle. */
+    static constexpr uint8_t MODE_LAYOUT_MARKER = 0xA8;
+    /** Previous 7-mode table (Winter still selectable). */
+    static constexpr uint8_t MODE_LAYOUT_MARKER_V6 = 0xA7;
+    /** Previous 5-mode table (no 1-Hour, no Defrost). */
+    static constexpr uint8_t MODE_LAYOUT_MARKER_V5 = 0xA6;
     /** Previous 4-mode table (no fixed 3-Hour). */
     static constexpr uint8_t MODE_LAYOUT_MARKER_V4 = 0xA5;
     static constexpr uint8_t MODE_LAYOUT_MARKER_ADDR = 3;
@@ -109,25 +113,48 @@ private:
         uint8_t storedValue = EEPROM.read(eepromAddress);
 
         // Well-mode EEPROM layout migrations (address 2).
-        if (eepromAddress == 2 && numOptions == 5 &&
+        // Slots: 0 Moon Tides, 1 3h + Moon, 2 1-Hour, 3 3-Hour,
+        //        4 Defrost, 5 Idle. Winter is no longer selectable.
+        if (eepromAddress == 2 &&
             EEPROM.read(MODE_LAYOUT_MARKER_ADDR) != MODE_LAYOUT_MARKER) {
             const uint8_t prev = EEPROM.read(MODE_LAYOUT_MARKER_ADDR);
-            if (prev == MODE_LAYOUT_MARKER_V4) {
-                // Insert fixed 3-Hour at index 2; shift Winter / Idle up.
+            if (prev == MODE_LAYOUT_MARKER_V6) {
                 switch (storedValue) {
-                    case 0: break;              // Moon Tides
-                    case 1: break;              // 3h + Moon
-                    case 2: storedValue = 3; break; // Winter
-                    case 3: storedValue = 4; break; // Idle
-                    default: storedValue = 4; break;
+                    case 0: break;                 // Moon Tides
+                    case 1: break;                 // 3h + Moon
+                    case 2: break;                 // 1-Hour
+                    case 3: break;                 // 3-Hour
+                    case 4: break;                 // Defrost
+                    case 5: storedValue = 5; break; // Winter → Idle
+                    case 6: storedValue = 5; break; // Idle
+                    default: storedValue = 5; break;
+                }
+            } else if (prev == MODE_LAYOUT_MARKER_V5) {
+                switch (storedValue) {
+                    case 0: break;                 // Moon Tides
+                    case 1: break;                 // 3h + Moon
+                    case 2: storedValue = 3; break; // 3-Hour
+                    case 3: storedValue = 5; break; // Winter → Idle
+                    case 4: storedValue = 5; break; // Idle
+                    default: storedValue = 5; break;
+                }
+            } else if (prev == MODE_LAYOUT_MARKER_V4) {
+                switch (storedValue) {
+                    case 0: break;                 // Moon Tides
+                    case 1: break;                 // 3h + Moon
+                    case 2: storedValue = 5; break; // Winter → Idle
+                    case 3: storedValue = 5; break; // Idle
+                    default: storedValue = 5; break;
                 }
             } else {
                 // Former 12-entry table → current slots.
                 switch (storedValue) {
-                    case 9:  storedValue = 3; break; // Winter
+                    case 2:  storedValue = 2; break; // 1-Hour
+                    case 3:  storedValue = 3; break; // 3-Hour
+                    case 9:  storedValue = 5; break; // Winter → Idle
                     case 10: storedValue = 1; break; // 3h + Moon
                     case 11: storedValue = 0; break; // Moon Tides
-                    default: storedValue = 4; break; // unsupported → Idle
+                    default: storedValue = 5; break; // unsupported → Idle
                 }
             }
             EEPROM.update(eepromAddress, storedValue);

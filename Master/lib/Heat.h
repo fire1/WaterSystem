@@ -26,6 +26,7 @@ private:
     uint8_t fan = 0;
 
     bool isAlarmOn = false;
+    bool alarmAnnounced = false;
     bool isReading = true;
     bool isHandle = true;
 
@@ -47,8 +48,15 @@ public:
      * @param dr
      */
     void warn(DrawInterface *dr) {
-        if (this->isAlarmOn)
-            dr->warn(MenuWarn_Heat, false);
+        if (!this->isAlarmOn) {
+            this->alarmAnnounced = false;
+            return;
+        }
+        if (this->alarmAnnounced)
+            return;
+
+        this->alarmAnnounced = true;
+        dr->warn(MenuWarn_Heat, false);
     }
 
     void begin() {

@@ -35,15 +35,15 @@ Hours3Mode hours3Mode;
 Hours4Mode hours4Mode;
 EvrDayMode evrDayMode;
 CleansMode cleansMode;
-WinterMode winterMode;
 PidRunMode pidRunMode;
 PidTnkMode pidTnkMode;
 Moon3Mode moon3Mode;
 TidRunMode tidRunMode;
+DefrostMode defrostMode;
 
 
 Mode *modes[] = {
-    &tidRunMode, &moon3Mode, &hours3Mode, &winterMode, nullptr,
+    &tidRunMode, &moon3Mode, &hourlyMode, &hours3Mode, &defrostMode, nullptr,
 };
 
 // Return title for mode index (flash string). Keeps Data.h free of
