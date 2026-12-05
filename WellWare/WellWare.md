@@ -1,6 +1,6 @@
 # WellWare
 
-WellWare is an ATmega8 on the well ultrasonic cable. It reads up to four 10 kΩ NTC sensors and sends those temperatures to the Mega. The Mega uses them to decide when Defrost should run the well pump, so the well tank does not freeze.
+WellWare is an ATmega8 on the well ultrasonic cable. It reads up to four NTC sensors and sends those temperatures to the Mega. The Mega uses them to decide when Defrost should run the well pump, so the well tank does not freeze.
 
 It is not the main-tank slave. That slave stays on pin 8 (power) and pin 10 (4800, inverted, one distance byte).
 
@@ -49,7 +49,9 @@ A missing sensor is `32767`. The four slots are hood, bottom water, pump head, o
 
 ## Sensors
 
-Each input is the same circuit as the SSR sensor in `Master/lib/Heat.h`: 10 kΩ NTC (MF52 family) and a 5 kΩ divider to 5 V, same Steinhart–Hart coefficients, including the −10 °C offset that fit uses. One function measures every channel. An ADC reading below 8 or above 1016 means that sensor is missing.
+Each input is the divider in `Ntc.h`: 10 kΩ from 5 V to the pin, NTC from the pin to ground. The temperature curve is the DS18B20 fit from the Uno accuracy check. Wiring is in [`Ntc.md`](Ntc.md). An ADC reading below 8 or above 1016 means that sensor is missing.
+
+A channel drops its first two samples, then waits until the reading has stayed within 0.5 °C for 120 seconds. Until that happens the slot is sent as missing. The boot hello still reports the sensor as connected, and the Mega does not start the winter cycle during this wait. After the wait, the live temperature is sent. An open or shorted input starts the wait over.
 
 | Pin | Place |
 | --- | --- |

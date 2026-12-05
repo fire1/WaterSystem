@@ -72,6 +72,41 @@ TEST(ntc_open_and_short_are_missing) {
   EXPECT_TRUE(wellware::tempOk(wellware::ntcDeci(512)));
 }
 
+TEST(ntc_curve_matches_the_settled_checks) {
+  EXPECT_EQ(wellware::ntcDeci(333), 230);
+  EXPECT_EQ(wellware::ntcDeci(397), 207);
+  EXPECT_EQ(wellware::ntcDeci(568), 27);
+}
+
+TEST(ntc_hot_side_reaches_the_ssr_thresholds) {
+  EXPECT_EQ(wellware::ntcDeci(193), 400);
+  EXPECT_EQ(wellware::ntcDeci(40), 897);
+}
+
+TEST(master_ntc_header_matches_probe_curve) {
+  std::ifstream probe("../../WellWare/Ntc.h");
+  if (!probe.is_open())
+    probe.open("WellWare/Ntc.h");
+  std::ifstream master("../lib/Ntc.h");
+  if (!master.is_open())
+    master.open("Master/lib/Ntc.h");
+  EXPECT_TRUE(probe.is_open());
+  EXPECT_TRUE(master.is_open());
+  std::string a((std::istreambuf_iterator<char>(probe)),
+                std::istreambuf_iterator<char>());
+  std::string b((std::istreambuf_iterator<char>(master)),
+                std::istreambuf_iterator<char>());
+  const std::string probeInc = "#include \"Proto.h\"";
+  const std::string masterInc = "#include \"WellWareProto.h\"";
+  const auto aAt = a.find(probeInc);
+  const auto bAt = b.find(masterInc);
+  EXPECT_TRUE(aAt != std::string::npos);
+  EXPECT_TRUE(bAt != std::string::npos);
+  a.replace(aAt, probeInc.size(), "");
+  b.replace(bAt, masterInc.size(), "");
+  EXPECT_TRUE(a == b);
+}
+
 TEST(water_depth_from_sensor) {
   EXPECT_TRUE(defrost::waterDepthM(20) == 1.0f);
   EXPECT_TRUE(defrost::waterDepthM(65) == 0.5f);

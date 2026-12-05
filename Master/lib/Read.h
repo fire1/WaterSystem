@@ -32,6 +32,8 @@ private:
   bool isWorkRead = false;
   bool isWellReadSent = false;
   bool wellWareSeen = false;
+  uint8_t wellWareMask = 0;
+  bool wellWareEverOk = false;
   unsigned long wellWareListenUntil = 0;
   bool wellWareHaveTemps = false;
   bool wellWareSpanTaken = false;
@@ -184,7 +186,10 @@ public:
   // Temperatures from the probe. Month is filled by the caller. WellWare.md.
   defrost::Snap wellWareSnap() const {
     defrost::Snap snap;
-    snap.present = this->wellWareSeen;
+    // A connected probe that has not finished its 120 s settle must not
+    // look like a failed probe, or winter would start the fixed cycle.
+    const bool settling = this->wellWareMask != 0 && !this->wellWareEverOk;
+    snap.present = this->wellWareSeen && !settling;
     snap.hoodOk = wellware::tempOk(this->wellWareT[wellware::Hood]);
     snap.bottomOk = wellware::tempOk(this->wellWareT[wellware::Bottom]);
     snap.pumpOk = wellware::tempOk(this->wellWareT[wellware::Pump]);
@@ -269,8 +274,10 @@ private:
       this->helloBuf[sizeof(this->helloBuf) - 1] = byte;
     }
     uint8_t mask = 0;
-    if (wellware::parseHello(this->helloBuf, this->helloN, mask))
+    if (wellware::parseHello(this->helloBuf, this->helloN, mask)) {
       this->wellWareSeen = true;
+      this->wellWareMask = mask;
+    }
   }
 
   void noteCooling() {
@@ -333,8 +340,11 @@ private:
     }
     int16_t temps[wellware::TEMP_SLOTS];
     if (wellware::parseTemps(buf, count, temps)) {
-      for (uint8_t slot = 0; slot < wellware::TEMP_SLOTS; ++slot)
+      for (uint8_t slot = 0; slot < wellware::TEMP_SLOTS; ++slot) {
         this->wellWareT[slot] = temps[slot];
+        if (wellware::tempOk(temps[slot]))
+          this->wellWareEverOk = true;
+      }
       this->wellWareHaveTemps = true;
       this->wellWarePollMs = millis();
       this->noteCooling();
