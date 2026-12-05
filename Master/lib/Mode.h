@@ -4,6 +4,8 @@
 #include "Glob.h"
 #include "Main.h"
 #include "Read.h"
+#include "DefrostSched.h"
+#include "WellWareStore.h"
 // Forward declarations to avoid circular dependencies
 
 // Defines title len for LCD
@@ -654,8 +656,23 @@ public:
     }
 
     if (!ctrlWell.isOn()) {
-      if (spanLg.active())
-        runWell = this->well(read);
+      if (spanLg.active()) {
+        // Auto-defrost uses the probe without changing the saved mode.
+        // See WellWare/WellWare.md.
+        defrost::Snap snap = read->wellWareSnap();
+        if (this->time != nullptr && this->time->isConn()) {
+          snap.month = static_cast<uint8_t>(this->time->now().month());
+          snap.seasonKnown = true;
+        }
+        if (wellStore::autoOn() && defrost::autoHold(snap)) {
+          const defrost::Plan plan =
+              defrost::schedule(snap, read->getWellLevel());
+          runWell = plan.hold ? RunWell{0, 0}
+                              : RunWell{plan.runtimeMin, plan.breakMin};
+        } else {
+          runWell = this->well(read);
+        }
+      }
     }
     if (runWell.runtime > 0 && runWell.breaktime > 0)
       this->pumpWell(runWell.runtime, runWell.breaktime);

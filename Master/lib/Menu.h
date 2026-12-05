@@ -2,6 +2,7 @@
 #define Menu_h
 
 #include "Glob.h"
+#include "WellWareStore.h"
 
 class Menu {
 private:
@@ -353,6 +354,58 @@ private:
     lcd.print(F("  "));
   }
 
+  void formatDeci4(int16_t deci, char out[5]) {
+    if (!wellware::tempOk(deci)) {
+      out[0] = '-';
+      out[1] = '-';
+      out[2] = ' ';
+      out[3] = ' ';
+      out[4] = '\0';
+      return;
+    }
+    int value = deci;
+    if (value < 0)
+      value = -value;
+    const int whole = value / 10;
+    const int frac = value % 10;
+    if (deci < 0 && whole >= 10)
+      snprintf(out, 5, "-%2d.", whole);
+    else if (deci < 0)
+      snprintf(out, 5, "-%d.%d", whole, frac);
+    else if (whole >= 10)
+      snprintf(out, 5, "%02d.%d", whole, frac);
+    else
+      snprintf(out, 5, " %d.%d", whole, frac);
+  }
+
+  // Probe temperatures. Shown only after the boot hello. WellWare.md.
+  void infoWellWare(DrawInterface *dr) {
+    if (!read->wellWarePresent()) {
+      dr->noEdit();
+      dr->resetCursor();
+      this->homeV2(dr);
+      return;
+    }
+    if (dr->isEditing()) {
+      wellStore::setAuto(!wellStore::autoOn());
+      dr->noEdit();
+    }
+
+    char hood[5], bottom[5], pump[5], line[17];
+    this->formatDeci4(read->wellWareDeci(wellware::Hood), hood);
+    this->formatDeci4(read->wellWareDeci(wellware::Bottom), bottom);
+    this->formatDeci4(read->wellWareDeci(wellware::Pump), pump);
+    snprintf(line, sizeof(line), "H%s B%sP%s", hood, bottom, pump);
+
+    lcd.setCursor(0, 0);
+    lcd.print(line);
+    lcd.setCursor(0, 1);
+    if (wellStore::autoOn())
+      lcd.print(F("Auto defrost ON "));
+    else
+      lcd.print(F("Auto defrost OFF"));
+  }
+
   void warnRule(DrawInterface *dr) {
     dr->noEdit();
     lcd.setCursor(0, 0);
@@ -581,6 +634,8 @@ public:
       // Backward menu 3
     case MenuInfo_Warn:
       return this->infoWarn(dr); // Show last warning
+    case MenuInfo_WellWare:
+      return this->infoWellWare(dr);
       //
       // Backward menu 2
     case MenuInfo_Heat:

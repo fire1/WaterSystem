@@ -6,6 +6,8 @@
 #include "Glob.h"
 #include "Main.h"
 #include "SensorProto.h"
+#include "DefrostSched.h"
+#include "WellWareProto.h"
 
 volatile unsigned long startTime;
 volatile unsigned long endTime;
@@ -28,7 +30,21 @@ private:
   sensorProto::LevelAverage sensorWell, sensorMain;
 
   bool isWorkRead = false;
-  bool isWellReadSent;
+  bool isWellReadSent = false;
+  bool wellWareSeen = false;
+  unsigned long wellWareListenUntil = 0;
+  bool wellWareHaveTemps = false;
+  bool wellWareSpanTaken = false;
+  int16_t wellWareT[wellware::TEMP_SLOTS] = {
+      wellware::TEMP_MISSING, wellware::TEMP_MISSING, wellware::TEMP_MISSING,
+      wellware::TEMP_MISSING};
+  unsigned long wellWarePollMs = 0;
+  uint8_t helloBuf[8] = {};
+  uint8_t helloN = 0;
+  bool coolHave = false;
+  float coolRate = 0;
+  float coolLastC = 0;
+  unsigned long coolLastMs = 0;
 
   //
   // Final average valuse from sensors
@@ -61,7 +77,10 @@ public:
     Serial3.begin(9600);
     pinMode(14, OUTPUT);
     pinMode(15, INPUT);
-
+    // menu.begin waits 2 s after this, then heat and the display wait too.
+    // Keep the listen window open into the first loops so the boot hellos
+    // sitting in the UART buffer are still taken. WellWare.md.
+    this->wellWareListenUntil = millis() + 6000;
 #endif
 
     //
@@ -84,7 +103,12 @@ public:
       sensorMain.error = 0;
     }
 
-    if (!sensorWell.done /*&& sensorWell.error < DisableSensorError*/)
+    // Boot hello and temperature polls share Serial3 with the well sensor.
+    // See WellWare/WellWare.md.
+    this->serviceWellWare();
+
+    if (!this->listeningForHello() &&
+        !sensorWell.done /*&& sensorWell.error < DisableSensorError*/)
       this->readWell();
 
     if (!sensorMain.done /*&& sensorMain.error < DisableSensorError*/) {
@@ -155,6 +179,29 @@ public:
   // Temperature inside the mode tank used for winter anti-freeze mode
   float getWellWaterTemp() { return this->wellWaterTemp; }
 
+  bool wellWarePresent() const { return this->wellWareSeen; }
+
+  // Temperatures from the probe. Month is filled by the caller. WellWare.md.
+  defrost::Snap wellWareSnap() const {
+    defrost::Snap snap;
+    snap.present = this->wellWareSeen;
+    snap.hoodOk = wellware::tempOk(this->wellWareT[wellware::Hood]);
+    snap.bottomOk = wellware::tempOk(this->wellWareT[wellware::Bottom]);
+    snap.pumpOk = wellware::tempOk(this->wellWareT[wellware::Pump]);
+    snap.hood = wellware::tempC(this->wellWareT[wellware::Hood]);
+    snap.bottom = wellware::tempC(this->wellWareT[wellware::Bottom]);
+    snap.pump = wellware::tempC(this->wellWareT[wellware::Pump]);
+    snap.haveRate = this->coolHave;
+    snap.coolCPerHour = this->coolRate;
+    return snap;
+  }
+
+  int16_t wellWareDeci(uint8_t slot) const {
+    if (slot >= wellware::TEMP_SLOTS)
+      return wellware::TEMP_MISSING;
+    return this->wellWareT[slot];
+  }
+
   //
   // Sorter period for sensors
   void startWorkRead() {
@@ -209,10 +256,99 @@ private:
       timerWork.start(LevelRefreshTimeWork, AsyncDelay::MILLIS);
   }
 
+  bool listeningForHello() const {
+    return !this->wellWareSeen && millis() < this->wellWareListenUntil;
+  }
+
+  void noteWellWareByte(uint8_t byte) {
+    if (this->helloN < sizeof(this->helloBuf))
+      this->helloBuf[this->helloN++] = byte;
+    else {
+      for (uint8_t i = 1; i < sizeof(this->helloBuf); ++i)
+        this->helloBuf[i - 1] = this->helloBuf[i];
+      this->helloBuf[sizeof(this->helloBuf) - 1] = byte;
+    }
+    uint8_t mask = 0;
+    if (wellware::parseHello(this->helloBuf, this->helloN, mask))
+      this->wellWareSeen = true;
+  }
+
+  void noteCooling() {
+    if (!wellware::tempOk(this->wellWareT[wellware::Bottom]))
+      return;
+    const float bottom = wellware::tempC(this->wellWareT[wellware::Bottom]);
+    if (ctrlWell.isOn()) {
+      this->coolHave = false;
+      this->coolLastC = bottom;
+      this->coolLastMs = millis();
+      return;
+    }
+    if (this->coolLastMs == 0) {
+      this->coolLastC = bottom;
+      this->coolLastMs = millis();
+      return;
+    }
+    const unsigned long elapsed = millis() - this->coolLastMs;
+    if (elapsed < 60000UL)
+      return;
+    const float hours = static_cast<float>(elapsed) / 3600000.0f;
+    float sample = (this->coolLastC - bottom) / hours;
+    if (sample < 0.0f)
+      sample = 0.0f;
+    this->coolRate = this->coolHave ? (this->coolRate * 0.7f + sample * 0.3f)
+                                    : sample;
+    this->coolHave = true;
+    this->coolLastC = bottom;
+    this->coolLastMs = millis();
+  }
+
+  // Ask the probe for temperatures. One command per span so 0x02 is not
+  // written in the same tick as the ultrasonic 0x01. WellWare.md.
+  void serviceWellWare() {
+    this->wellWareSpanTaken = false;
+#ifdef WELL_MEASURE_UART_47K
+    if (this->listeningForHello()) {
+      while (Serial3.available())
+        this->noteWellWareByte(static_cast<uint8_t>(Serial3.read()));
+      return;
+    }
+    if (!this->wellWareSeen || !spanLg.active())
+      return;
+    if (this->wellWareHaveTemps && millis() - this->wellWarePollMs < 30000UL)
+      return;
+    if (this->isWellReadSent && Serial3.available())
+      return;
+
+    while (Serial3.available())
+      Serial3.read();
+    Serial3.write(wellware::ASK);
+    Serial3.flush();
+
+    uint8_t buf[wellware::TEMP_LEN + 4];
+    uint8_t count = 0;
+    const unsigned long until = millis() + 120;
+    while (millis() < until && count < sizeof(buf)) {
+      if (Serial3.available())
+        buf[count++] = static_cast<uint8_t>(Serial3.read());
+    }
+    int16_t temps[wellware::TEMP_SLOTS];
+    if (wellware::parseTemps(buf, count, temps)) {
+      for (uint8_t slot = 0; slot < wellware::TEMP_SLOTS; ++slot)
+        this->wellWareT[slot] = temps[slot];
+      this->wellWareHaveTemps = true;
+      this->wellWarePollMs = millis();
+      this->noteCooling();
+    }
+    while (Serial3.available())
+      Serial3.read();
+    this->wellWareSpanTaken = true;
+#endif
+  }
+
   //
   // Read a well tank.
   void readWell() {
-    if (sensorWell.done)
+    if (this->wellWareSpanTaken || sensorWell.done)
       return;
 
     uint16_t distance;
@@ -336,6 +472,12 @@ private:
       digitalWrite(pinLed, HIGH);
       byte startByte, dataTop, dataLow, dataSum = 0;
       startByte = Serial3.read();
+      // A probe frame must not become a tank level. WellWare.md.
+      if (startByte == wellware::MARK) {
+        while (Serial3.available())
+          Serial3.read();
+        return false;
+      }
       if (startByte != 255)
         return true;
 

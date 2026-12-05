@@ -35,6 +35,7 @@
 #define E_ADDR_MD // Address for Mode 
 #define E_ADDR_TK1 0 // Address for Tank 1
 #define E_ADDR_TK2 1 // Address for Tank 2
+// 4 and 5: clock DST (Time.h). 6: WellWare auto-defrost (WellWareStore.h).
 
 uint16_t indexLed = 0;
 void handleLedOffState(){

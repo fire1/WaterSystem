@@ -122,6 +122,7 @@ const uint8_t pinWellSend = 14;  //Trigger pin
 #ifdef WELL_MEASURE_UART_47K   // For UART Serial I'm using Serial3 port RX3 pin 15 and TX3 pin 14
 #define startUartCommand 0x01  // All available commands to transmit are 0x01, 0x00, 0x55
 #define verifyCorrection 1     // Some of the sensors sends +/-  1/2 values, in my case is +1 in order to work verification.
+// WellWare shares this UART. It does not answer 0x01. See WellWare/WellWare.md.
 #endif
 
 // Sensor read tank level times
@@ -213,6 +214,7 @@ const uint8_t MenuPump_Main = 6;
 const uint8_t MenuInfo_Time = 255;
 const uint8_t MenuInfo_Heat = 254;
 const uint8_t MenuInfo_Warn = 253;
+const uint8_t MenuInfo_WellWare = 252; // probe temperatures; WellWare/WellWare.md
 //
 // Warn (notification) screens
 const uint8_t MenuWarn_Heat = 7;
