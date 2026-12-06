@@ -127,7 +127,13 @@ void sendTemps() {
 }
 
 void setup() {
+#if F_CPU == 4000000L
+  // Crystal is 4.332 MHz. Compiled as 4 MHz, 9600 is sent near 10400.
+  // 9009 selects divider 55, about 9670 baud, which a 9600 receiver accepts.
+  Serial.begin(9009);
+#else
   Serial.begin(9600);
+#endif
   analogRead(A0);
 
   // Repeated so the Mega can catch it during its own startup. WellWare.md.
@@ -149,3 +155,4 @@ void loop() {
   if (cmd == wellware::ASK)
     sendTemps();
 }
+

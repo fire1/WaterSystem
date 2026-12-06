@@ -1,6 +1,6 @@
 # WellWare
 
-WellWare is an ATmega8 on the well ultrasonic cable. It reads up to four NTC sensors and sends those temperatures to the Mega. The Mega uses them to decide when Defrost should run the well pump, so the well tank does not freeze.
+WellWare is an ATmega8 with a 4.332 MHz clock on the well ultrasonic cable. It reads up to four NTC sensors and sends those temperatures to the Mega. The Mega uses them to decide when Defrost should run the well pump, so the well tank does not freeze.
 
 It is not the main-tank slave. That slave stays on pin 8 (power) and pin 10 (4800, inverted, one distance byte).
 
@@ -9,11 +9,53 @@ It is not the main-tank slave. That slave stays on pin 8 (power) and pin 10 (480
 | | |
 | --- | --- |
 | Mega | `Serial3`, pin 14 TX, pin 15 RX |
-| Speed | 9600, normal polarity |
+| Speed | 9600, normal polarity, with the firmware built for the 4.332 MHz clock |
 | WellWare UART | hardware USART (`PD0` RX, `PD1` TX) |
 | Power | the probe has its own 5 V. Pin 15 is data, not power |
 
 The ultrasonic module already answers `0x01`, `0x00`, and `0x55`. WellWare does not answer those. After every transmit it releases `PD1` (TX disabled, pin set to input) so the sensor can drive the Mega's RX. Two transmitters must not drive pin 15 at once.
+
+## Clock and flashing
+
+The clock this firmware is built for is 4.332 MHz. A passive crystal connects to XTAL1 (pin 9, PB6) and XTAL2 (pin 10, PB7). A powered oscillator module drives pin 9 only and leaves pin 10 open. `Serial.begin(9600)` and the delays follow `F_CPU`. Built for 4.332 MHz, double-speed mode uses divider 55, which is 9670 baud, 0.7% above the Mega's 9600. The stock board definition `arduino:avr:atmegang:cpu=atmega8` is 16 MHz. Flashed that way onto this chip, the UART runs at about 2600 and the Mega does not see the hello.
+
+```bash
+arduino-cli compile --fqbn arduino:avr:atmegang:cpu=atmega8 \
+  --build-property build.f_cpu=4332000L \
+  --build-path /tmp/wellware-4mhz \
+  WellWare
+```
+
+Program the chip over ISP from an Arduino Uno. Load the IDE example **ArduinoISP** onto the Uno first, then put a 10 µF capacitor from the Uno RESET pin to Uno GND so opening the port does not restart that sketch. Wire the Uno to the ATmega8, and a 10 kΩ resistor from ATmega8 pin 1 to 5 V:
+
+| Uno | ATmega8 |
+| --- | --- |
+| 5 V | pin 7 and pin 20 |
+| GND | pin 8 and pin 22 |
+| pin 10 | pin 1, RESET |
+| pin 11 | pin 17, MOSI |
+| pin 12 | pin 18, MISO |
+| pin 13 | pin 19, SCK |
+
+A CH341A cannot do this job. avrdude's `ch341a` programmer only reaches an AVR clocked above 6.8 MHz. This crystal is 4 MHz, and a new chip is still on the internal 1 MHz oscillator, so the CH341A clock is too fast. Its socket is for a SPI flash chip, not this ATmega8.
+
+Fit the 4 MHz crystal before programming. ISP uses the chip's own clock. A factory chip runs the internal 1 MHz oscillator and can be programmed with the crystal absent, but a chip that already has a bootloader almost always has crystal fuses, and with those fuses it has no clock until the crystal is connected. An existing bootloader does not provide that clock. With the crystal fitted, both cases program from the Uno.
+
+This writes the 4 MHz build straight into the chip. It does not install a bootloader. Change the port if the Uno is not `/dev/ttyACM0`.
+
+```bash
+arduino-cli upload --fqbn arduino:avr:atmegang:cpu=atmega8 \
+  -P arduinoasisp -p /dev/ttyACM0 \
+  --input-dir /tmp/wellware-4mhz
+```
+
+A new ATmega8 leaves the factory on its internal 1 MHz oscillator and ignores the crystal. Set the fuses for the external crystal before expecting 9600. The crystal has to be connected first. Low fuse `0xDF` selects the external crystal (`CKSEL` 1111). High fuse `0xDB` leaves `CKOPT` unprogrammed, which is the 3–8 MHz crystal range this 4 MHz part uses, keeps ISP enabled, and starts the program at address 0. High fuse `0xCA` is the Arduino NG value: full-swing oscillator and a jump to a bootloader built for 16 MHz. Do not use it here.
+
+```bash
+avrdude -C ~/.arduino15/packages/arduino/tools/avrdude/8.0.0-arduino1/etc/avrdude.conf \
+  -c stk500v1 -P /dev/ttyACM0 -b 19200 -p m8 \
+  -U lfuse:w:0xdf:m -U hfuse:w:0xdb:m
+```
 
 ## Boot hello
 
