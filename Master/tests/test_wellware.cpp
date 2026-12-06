@@ -46,19 +46,32 @@ TEST(hello_bad_checksum_rejected) {
 }
 
 TEST(temp_roundtrip_and_missing) {
-  int16_t temps[wellware::TEMP_SLOTS] = {42, -25, wellware::TEMP_MISSING, 80};
+  int16_t temps[wellware::TEMP_SLOTS] = {42, -25, wellware::TEMP_MISSING};
   uint8_t frame[wellware::TEMP_LEN];
   wellware::writeTemps(temps, frame);
   int16_t out[wellware::TEMP_SLOTS] = {};
   EXPECT_TRUE(wellware::parseTemps(frame, wellware::TEMP_LEN, out));
-  EXPECT_EQ(out[wellware::Hood], 42);
-  EXPECT_EQ(out[wellware::Bottom], -25);
-  EXPECT_FALSE(wellware::tempOk(out[wellware::Pump]));
-  EXPECT_EQ(out[wellware::Outside], 80);
+  EXPECT_EQ(out[wellware::Water], 42);
+  EXPECT_EQ(out[wellware::Outside], -25);
+  EXPECT_FALSE(wellware::tempOk(out[wellware::MainPump]));
+  EXPECT_EQ(frame[3], wellware::Water);
+  EXPECT_EQ(frame[6], wellware::Outside);
+  EXPECT_EQ(frame[9], wellware::MainPump);
+}
+
+TEST(temp_bad_address_rejected) {
+  int16_t temps[wellware::TEMP_SLOTS] = {1, 2, 3};
+  uint8_t frame[wellware::TEMP_LEN];
+  wellware::writeTemps(temps, frame);
+  frame[3] = 9;
+  frame[wellware::TEMP_LEN - 1] =
+      wellware::checksum(frame, wellware::TEMP_LEN - 1);
+  int16_t out[wellware::TEMP_SLOTS] = {};
+  EXPECT_FALSE(wellware::parseTemps(frame, wellware::TEMP_LEN, out));
 }
 
 TEST(temp_bad_checksum_rejected) {
-  int16_t temps[wellware::TEMP_SLOTS] = {10, 20, 30, 40};
+  int16_t temps[wellware::TEMP_SLOTS] = {10, 20, 30};
   uint8_t frame[wellware::TEMP_LEN];
   wellware::writeTemps(temps, frame);
   frame[wellware::TEMP_LEN - 1] ^= 0xFF;
@@ -78,7 +91,7 @@ TEST(ntc_curve_matches_the_settled_checks) {
   EXPECT_EQ(wellware::ntcDeci(568), 27);
 }
 
-TEST(ntc_hot_side_reaches_the_ssr_thresholds) {
+TEST(ntc_hot_side_above_23c) {
   EXPECT_EQ(wellware::ntcDeci(193), 400);
   EXPECT_EQ(wellware::ntcDeci(40), 897);
 }
@@ -113,30 +126,43 @@ TEST(water_depth_from_sensor) {
   EXPECT_TRUE(defrost::waterDepthM(110) == 0.0f);
 }
 
-static defrost::Snap tank(float bottom, float hood, float pump) {
+static defrost::Snap tank(float water, float outside, float mainPump) {
   defrost::Snap snap;
   snap.present = true;
-  snap.bottomOk = true;
-  snap.hoodOk = true;
-  snap.pumpOk = true;
-  snap.bottom = bottom;
-  snap.hood = hood;
-  snap.pump = pump;
+  snap.waterOk = true;
+  snap.outsideOk = true;
+  snap.mainPumpOk = true;
+  snap.water = water;
+  snap.outside = outside;
+  snap.mainPump = mainPump;
   return snap;
 }
 
 TEST(freeze_line_runs_soon) {
-  const defrost::Plan plan = defrost::schedule(tank(2.0f, 5.0f, 5.0f), 20);
+  const defrost::Plan plan = defrost::schedule(tank(1.9f, 5.0f, 5.0f), 20);
   EXPECT_FALSE(plan.hold);
   EXPECT_EQ(plan.runtimeMin, 12);
   EXPECT_EQ(plan.breakMin, 15);
+  EXPECT_TRUE(defrost::danger(tank(1.9f, 5.0f, 5.0f)));
+  EXPECT_FALSE(defrost::danger(tank(2.0f, 5.0f, 5.0f)));
 }
 
-TEST(cold_pump_head_runs_even_when_the_tank_is_warm) {
-  const defrost::Plan plan = defrost::schedule(tank(10.0f, 5.0f, 0.5f), 20);
-  EXPECT_FALSE(plan.hold);
-  EXPECT_EQ(plan.runtimeMin, 12);
-  EXPECT_EQ(plan.breakMin, 15);
+TEST(main_pump_at_freezing_blocks_its_start) {
+  EXPECT_TRUE(defrost::mainPumpStartBlocked(tank(8.0f, 5.0f, 1.4f)));
+  EXPECT_TRUE(defrost::mainPumpStartBlocked(tank(8.0f, 5.0f, 0.0f)));
+  EXPECT_FALSE(defrost::mainPumpStartBlocked(tank(8.0f, 5.0f, 1.5f)));
+  defrost::Snap missing = tank(8.0f, 5.0f, 0.0f);
+  missing.mainPumpOk = false;
+  EXPECT_FALSE(defrost::mainPumpStartBlocked(missing));
+}
+
+TEST(warm_water_keeps_the_selected_break) {
+  const defrost::Plan atSix = defrost::schedule(tank(6.0f, 0.0f, 0.5f), 20);
+  EXPECT_TRUE(atSix.hold);
+  EXPECT_EQ(atSix.breakMin, 0);
+
+  const defrost::Plan atTwo = defrost::schedule(tank(2.0f, -1.0f, 0.0f), 20);
+  EXPECT_TRUE(atTwo.hold);
 }
 
 TEST(warm_tank_holds) {
@@ -145,25 +171,13 @@ TEST(warm_tank_holds) {
   EXPECT_EQ(plan.runtimeMin, 0);
 }
 
-TEST(measured_rate_break_is_60_then_30_when_hood_freezes) {
-  defrost::Snap snap = tank(4.0f, 5.0f, 5.0f);
+TEST(water_above_freeze_does_not_use_the_short_break) {
+  defrost::Snap snap = tank(4.0f, 0.0f, 5.0f);
   snap.haveRate = true;
   snap.coolCPerHour = 1.0f;
-  defrost::Plan plan = defrost::schedule(snap, 20);
-  EXPECT_FALSE(plan.hold);
-  EXPECT_EQ(plan.breakMin, 60);
-
-  snap.hood = 0.0f;
-  plan = defrost::schedule(snap, 20);
-  EXPECT_EQ(plan.breakMin, 30);
-}
-
-TEST(fallback_heat_loss_clamps_break_to_360) {
-  defrost::Snap snap = tank(4.0f, 0.0f, 5.0f);
   const defrost::Plan plan = defrost::schedule(snap, 20);
-  EXPECT_FALSE(plan.hold);
-  EXPECT_EQ(plan.runtimeMin, 12);
-  EXPECT_EQ(plan.breakMin, 360);
+  EXPECT_TRUE(plan.hold);
+  EXPECT_EQ(plan.breakMin, 0);
 }
 
 TEST(unusable_readings_follow_the_freeze_season) {
@@ -180,16 +194,11 @@ TEST(unusable_readings_follow_the_freeze_season) {
   EXPECT_TRUE(plan.hold);
 }
 
-TEST(danger_latch_holds_until_the_water_is_safe) {
+TEST(danger_latch_releases_at_2c) {
   bool held = false;
-  defrost::Snap cold = tank(2.4f, 5.0f, 5.0f);
-  EXPECT_TRUE(defrost::updateHold(cold, held));
-
-  defrost::Snap mid = tank(4.0f, 5.0f, 5.0f);
-  EXPECT_TRUE(defrost::updateHold(mid, held));
-
-  defrost::Snap safe = tank(6.0f, 5.0f, 5.0f);
-  EXPECT_FALSE(defrost::updateHold(safe, held));
+  EXPECT_TRUE(defrost::updateHold(tank(1.9f, 0.0f, 0.5f), held));
+  EXPECT_FALSE(defrost::updateHold(tank(2.0f, 0.0f, 0.5f), held));
+  EXPECT_FALSE(defrost::updateHold(tank(6.0f, 0.0f, 0.5f), held));
 }
 
 int main() { return run_test_harness(); }

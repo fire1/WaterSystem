@@ -1,6 +1,6 @@
 # WellWare
 
-WellWare is an ATmega8 with a 4.332 MHz clock on the well ultrasonic cable. It reads up to four NTC sensors and sends those temperatures to the Mega. The Mega uses them to decide when Defrost should run the well pump, so the well tank does not freeze.
+WellWare is an ATmega8 with a 4.332 MHz clock on the well ultrasonic cable. It reads three NTC sensors and sends those temperatures to the Mega. The Mega uses them to decide when Defrost should run the well pump, so the well tank does not freeze. The well-water sensor rides a buoy on the surface, and it is the one that matters.
 
 It is not the main-tank slave. That slave stays on pin 8 (power) and pin 10 (4800, inverted, one distance byte).
 
@@ -68,26 +68,33 @@ Hello, 5 bytes:
 | 0 | `0xA5` (not `0xFF`, so it cannot be a distance frame) |
 | 1 | `'H'` |
 | 2 | `'I'` |
-| 3 | connected mask, bit 0 = A0 … bit 3 = A3 |
+| 3 | connected mask, bit 0 = A0 water, bit 1 = A1 outside, bit 2 = A2 main pump |
 | 4 | checksum, low 8 bits of the sum of the previous bytes |
 
-A hello means the probe is present. No hello means Defrost keeps the air-temperature rule (run the 12 min / 50 min cycle only while the RTC air is at or below 17 °C).
+A hello means the probe is present. The hello can finish before the Mega is listening. The Mega then asks with `0x02` about every 30 seconds, and a parsed temperature frame means the probe is present. Until a real temperature arrives, Defrost keeps the air-temperature rule (run the 12 min / 50 min cycle only while the RTC air is at or below 17 °C).
 
 ## Temperature reply
 
-When no distance read is in progress, and about every 30 seconds, the Mega flushes pin 15 and sends `0x02`. WellWare drives TX, replies, and releases TX. The Mega does not send `0x01` on that same pass. A frame that starts with `0xA5` is dropped by the distance parser and does not count as a level error.
+When no distance read is in progress, and about every 30 seconds, the Mega flushes pin 15 and sends `0x02`. This ask continues when the boot hello was missed. WellWare drives TX, replies, and releases TX. The Mega does not send `0x01` on that same pass. A frame that starts with `0xA5` is dropped by the distance parser and does not count as a level error.
 
-Temperature frame, 12 bytes:
+Temperature frame, 13 bytes. Each reading is a binary address and a big-endian int16 in deci-°C. The names are not sent.
 
 | Byte | Value |
 | --- | --- |
 | 0 | `0xA5` |
 | 1 | `0x02` |
-| 2 | `4` |
-| 3–10 | four big-endian int16 values, deci-°C |
-| 11 | checksum of the previous bytes |
+| 2 | `3` |
+| 3 | address `0x00`, well water |
+| 4–5 | well water, big-endian int16, deci-°C |
+| 6 | address `0x01`, outside air |
+| 7–8 | outside air, big-endian int16, deci-°C |
+| 9 | address `0x02`, main pump |
+| 10–11 | main pump, big-endian int16, deci-°C |
+| 12 | checksum of the previous bytes |
 
-A missing sensor is `32767`. The four slots are hood, bottom water, pump head, outside air.
+A missing sensor is `32767`. The well-water sensor is the one that matters: it rides a buoy on the surface. A frame whose address bytes are not `0x00`, `0x01`, `0x02` in that order is dropped.
+
+Pin 13 (PB5, DIP pin 19) drives an LED to ground through a resistor. The LED lights for about 80 ms when a byte arrives and when a hello or temperature frame is sent. `PD1` is released as soon as the frame has gone out; the LED does not hold the shared line.
 
 ## Sensors
 
@@ -97,33 +104,26 @@ A channel drops its first two samples, then waits until the reading has stayed w
 
 | Pin | Place |
 | --- | --- |
-| A0 | air under the hood, above the water |
-| A1 | water about 15 cm above the tank floor |
-| A2 | main-pump head, optional, next to the well tank |
-| A3 | outside air, optional |
-| A4, A5 | spare |
+| A0 | well water, on a buoy at the surface |
+| A1 | outside air |
+| A2 | main pump |
+| A3, A4, A5 | spare |
 
 ## Freeze schedule
 
 Thresholds live in `Master/lib/DefrostSched.h`.
 
-- Bottom water at or below **2.5 °C**: run soon. Water from the well depth is about 8 °C.
-- Bottom water at or above about **6 °C**, hood above freezing, pump head above 1 °C: wait.
-- Pump head at or below **1 °C**: run even if the tank water is warmer.
-- Hood at or below **0 °C** while the bottom is cooling: cut the wait in half.
+- Moon Tides, 3h + Moon, 1-Hour, and 3-Hour keep their own breaks. They already move water, so 2–3 °C does not switch them to the 15 minute cycle.
+- Idle / 3d is the inactivity case. With Auto on and the surface water below **2 °C**, that wait is replaced by 12 minutes on and 15 minutes off. At 2 °C and above, Idle keeps its three-day break.
+- Choosing **Defrost** runs that same schedule directly. The sensor is on a buoy at the surface, and the tank freezes from the top down.
+- Main pump below **1.5 °C**: do not start the main pump, from the schedule or from its button. Turning it off is still allowed. A missing pump sensor does not block the start.
 
-A run is 12 minutes, inside the 15 minute well overtime limit. The soonest next run is 15 minutes later. The longest wait is 6 hours.
-
-While the pump is off, the Mega watches how fast the bottom water cools and uses that rate. Until a real rate exists it uses a starting heat loss of 5 W/m²K, then replaces it. The wait is the time until the bottom would reach 2.5 °C, minus 30 minutes.
-
-## Tank
-
-The body used for that estimate is **1.5 m × 1.0 m**, **1.0 m** high (about 1500 L full, the same body as the well tank). Depth comes from the ultrasonic level already read by the Mega: 20 cm is full, 110 cm is empty. Wetted area is the 1.5 m² top plus the side walls (perimeter 5 m times depth). A very low level is treated as 0.15 m so the estimate does not divide by an empty tank.
+A run is 12 minutes, inside the 15 minute well overtime limit. The next run is 15 minutes later, and only while the surface water stays below 2 °C.
 
 ## Auto-defrost
 
-Back from the home screen walks time (255), heat (254), last warning (253), then the WellWare screen (252). The screen is drawn only after a hello. It shows hood, bottom, and pump temperatures (`--` if that sensor is absent) and **Auto defrost** on or off.
+Back from the home screen walks time (255), heat (254), WellWare (253), then the last warning (252). The WellWare screen is drawn after a hello or a temperature reply. The top row cycles about every 5 seconds through `TankWater: 00.1C`, `MainPump:  00.1C`, and `AirOutsid: 00.1C`. A missing sensor is `--`. The bottom row is **Auto defrost** on or off.
 
-OK toggles Auto. The value is stored at EEPROM address 6 (addresses 4 and 5 are the clock). A blank EEPROM reads as on. Auto does not overwrite the saved pumping mode. While the tank is in danger it temporarily runs this schedule; when the water is safe again (bottom at or above 6 °C, hood above 0 °C, pump head above 1 °C) the selected mode returns.
+OK toggles Auto. The value is stored at EEPROM address 6 (addresses 4 and 5 are the clock). A blank EEPROM reads as on. Auto does not change a mode that is already pumping. It only shortens Idle / 3d while the surface water is below 2 °C.
 
 If Auto is on and the probe was seen but every reading is missing or impossible, the month decides: November through March run the 12 / 50 cycle, the other months do not. December–February is the house “winter” season in `Master/lib/Time.h`. The freeze fallback is the wider window.

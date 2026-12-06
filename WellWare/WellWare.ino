@@ -6,8 +6,15 @@
 #include "Ntc.h"
 #include "Proto.h"
 
-// A0 hood air, A1 bottom water, A2 pump head, A3 outside. A4/A5 unused.
-const uint8_t kPins[wellware::TEMP_SLOTS] = {A0, A1, A2, A3};
+// A0 well water, on a buoy at the surface. A1 outside air.
+// A2 main pump. A3–A5 unused.
+const uint8_t kPins[wellware::TEMP_SLOTS] = {A0, A1, A2};
+
+// Arduino pin 13 is PB5, DIP pin 19. LED to ground, through a resistor.
+// Lit while a byte is received or a frame is sent. TX is still released at once.
+const uint8_t kLinkLed = 13;
+const unsigned long kLinkLedMs = 80;
+unsigned long linkLedOffAt = 0;
 
 // Drop the first two samples, then accept the channel after it has stayed
 // within 0.5 °C for 120 s. Until then the slot is reported missing.
@@ -89,6 +96,22 @@ uint8_t connectedMask() {
 
 // Hardware USART TX is PD1. Release it so the ultrasonic sensor can drive
 // the Mega's RX (pin 15). See WellWare.md.
+void linkActivity() {
+  digitalWrite(kLinkLed, HIGH);
+  linkLedOffAt = millis() + kLinkLedMs;
+  if (linkLedOffAt == 0)
+    linkLedOffAt = 1;
+}
+
+void linkLedPoll() {
+  if (linkLedOffAt == 0)
+    return;
+  if (static_cast<long>(millis() - linkLedOffAt) >= 0) {
+    digitalWrite(kLinkLed, LOW);
+    linkLedOffAt = 0;
+  }
+}
+
 void releaseTx() {
   Serial.flush();
 #if defined(__AVR_ATmega8__)
@@ -106,6 +129,7 @@ void claimTx() {
 }
 
 void sendFrame(const uint8_t *bytes, uint8_t count) {
+  linkActivity();
   claimTx();
   Serial.write(bytes, count);
   releaseTx();
@@ -134,22 +158,26 @@ void setup() {
 #else
   Serial.begin(9600);
 #endif
+  pinMode(kLinkLed, OUTPUT);
+  digitalWrite(kLinkLed, LOW);
   analogRead(A0);
 
   // Repeated so the Mega can catch it during its own startup. WellWare.md.
   const unsigned long gapsMs[] = {0, 400, 1200};
   const unsigned long started = millis();
   for (uint8_t step = 0; step < 3; ++step) {
-    while (static_cast<unsigned long>(millis() - started) < gapsMs[step]) {
-    }
+    while (static_cast<unsigned long>(millis() - started) < gapsMs[step])
+      linkLedPoll();
     sendHello();
   }
 }
 
 void loop() {
+  linkLedPoll();
   sampleTemps();
   if (!Serial.available())
     return;
+  linkActivity();
   const uint8_t cmd = static_cast<uint8_t>(Serial.read());
   // 0x01 / 0x00 / 0x55 belong to the ultrasonic module. Ignore them.
   if (cmd == wellware::ASK)

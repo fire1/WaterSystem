@@ -1,5 +1,9 @@
 #!/bin/bash
 # Read a WellWare ATmega8 on USB-serial at 9600 and ask for temperatures.
+# Three NTCs: address 0x00 well water (buoy at the surface), 0x01 outside, 0x02 main pump.
+# The wire is binary. Names below are printed on this PC only.
+# Hello is 5 bytes. The 0x02 reply is 13 bytes: mark, 0x02, count 3,
+# then address + int16 for each sensor, then the checksum.
 # Usage: ./test-uart.sh [/dev/ttyUSB0]
 set -euo pipefail
 
@@ -42,31 +46,57 @@ def read_for(seconds):
             time.sleep(0.02)
     return bytes(buf)
 
+# Printed labels only. The frame carries address bytes 0x00, 0x01, 0x02.
+SLOTS = ("water", "outside", "main pump")
+TEMP_LEN = 13
+
+def checksum(blob):
+    return sum(blob) & 0xFF
+
+def deci(hi, lo):
+    raw = (hi << 8) | lo
+    if raw >= 0x8000:
+        raw -= 0x10000
+    return raw
+
 def show(label, data):
     if not data:
         print(f"{label}: nothing")
         return
     print(f"{label}: {data.hex(' ')}  ({len(data)} bytes)")
     i = 0
-    while i + 5 <= len(data):
-        if data[i] == 0xA5 and data[i + 1] == 0x48 and data[i + 2] == 0x49:
-            print(f"  hello, connected mask {data[i + 3]:08b}")
+    while i < len(data):
+        if data[i] != 0xA5 or i + 5 > len(data):
+            i += 1
+            continue
+        if data[i + 1] == 0x48 and data[i + 2] == 0x49:
+            if checksum(data[i:i + 4]) != data[i + 4]:
+                print("  hello: bad checksum")
+                i += 1
+                continue
+            mask = data[i + 3]
+            bits = ", ".join(
+                f"{name} {'connected' if mask & (1 << n) else 'not connected'}"
+                for n, name in enumerate(SLOTS)
+            )
+            print(f"  hello: {bits}")
             i += 5
             continue
-        break
-    i = 0
-    while i + 12 <= len(data):
-        if data[i] == 0xA5 and data[i + 1] == 0x02 and data[i + 2] == 4:
-            names = ("hood", "bottom", "pump", "outside")
-            for n in range(4):
-                raw = (data[i + 3 + n * 2] << 8) | data[i + 4 + n * 2]
-                if raw >= 0x8000:
-                    raw -= 0x10000
-                if raw == 32767:
-                    print(f"  {names[n]}: missing")
+        if i + TEMP_LEN <= len(data) and data[i + 1] == 0x02 and data[i + 2] == 3:
+            if checksum(data[i:i + TEMP_LEN - 1]) != data[i + TEMP_LEN - 1]:
+                print("  temperatures: bad checksum")
+                i += 1
+                continue
+            for n, name in enumerate(SLOTS):
+                at = i + 3 + n * 3
+                addr = data[at]
+                raw = deci(data[at + 1], data[at + 2])
+                shown = "missing" if raw == 32767 else f"{raw / 10:.1f} C"
+                if addr == n:
+                    print(f"  address {addr:02x} {name}: {shown}")
                 else:
-                    print(f"  {names[n]}: {raw / 10:.1f} C")
-            i += 12
+                    print(f"  address {addr:02x} (expected {n:02x}) {name}: {shown}")
+            i += TEMP_LEN
             continue
         i += 1
 

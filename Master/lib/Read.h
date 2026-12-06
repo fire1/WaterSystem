@@ -36,10 +36,10 @@ private:
   bool wellWareEverOk = false;
   unsigned long wellWareListenUntil = 0;
   bool wellWareHaveTemps = false;
+  bool wellWareForceAsk = false;
   bool wellWareSpanTaken = false;
   int16_t wellWareT[wellware::TEMP_SLOTS] = {
-      wellware::TEMP_MISSING, wellware::TEMP_MISSING, wellware::TEMP_MISSING,
-      wellware::TEMP_MISSING};
+      wellware::TEMP_MISSING, wellware::TEMP_MISSING, wellware::TEMP_MISSING};
   unsigned long wellWarePollMs = 0;
   uint8_t helloBuf[8] = {};
   uint8_t helloN = 0;
@@ -186,16 +186,19 @@ public:
   // Temperatures from the probe. Month is filled by the caller. WellWare.md.
   defrost::Snap wellWareSnap() const {
     defrost::Snap snap;
-    // A connected probe that has not finished its 120 s settle must not
-    // look like a failed probe, or winter would start the fixed cycle.
-    const bool settling = this->wellWareMask != 0 && !this->wellWareEverOk;
+    // A probe that has not finished its 120 s settle must not look like a
+    // failed probe, or winter would start the fixed cycle. A hello or a
+    // temperature frame of missing values both count as still settling.
+    const bool settling =
+        !this->wellWareEverOk &&
+        (this->wellWareMask != 0 || this->wellWareHaveTemps);
     snap.present = this->wellWareSeen && !settling;
-    snap.hoodOk = wellware::tempOk(this->wellWareT[wellware::Hood]);
-    snap.bottomOk = wellware::tempOk(this->wellWareT[wellware::Bottom]);
-    snap.pumpOk = wellware::tempOk(this->wellWareT[wellware::Pump]);
-    snap.hood = wellware::tempC(this->wellWareT[wellware::Hood]);
-    snap.bottom = wellware::tempC(this->wellWareT[wellware::Bottom]);
-    snap.pump = wellware::tempC(this->wellWareT[wellware::Pump]);
+    snap.waterOk = wellware::tempOk(this->wellWareT[wellware::Water]);
+    snap.outsideOk = wellware::tempOk(this->wellWareT[wellware::Outside]);
+    snap.mainPumpOk = wellware::tempOk(this->wellWareT[wellware::MainPump]);
+    snap.water = wellware::tempC(this->wellWareT[wellware::Water]);
+    snap.outside = wellware::tempC(this->wellWareT[wellware::Outside]);
+    snap.mainPump = wellware::tempC(this->wellWareT[wellware::MainPump]);
     snap.haveRate = this->coolHave;
     snap.coolCPerHour = this->coolRate;
     return snap;
@@ -281,17 +284,17 @@ private:
   }
 
   void noteCooling() {
-    if (!wellware::tempOk(this->wellWareT[wellware::Bottom]))
+    if (!wellware::tempOk(this->wellWareT[wellware::Water]))
       return;
-    const float bottom = wellware::tempC(this->wellWareT[wellware::Bottom]);
+    const float water = wellware::tempC(this->wellWareT[wellware::Water]);
     if (ctrlWell.isOn()) {
       this->coolHave = false;
-      this->coolLastC = bottom;
+      this->coolLastC = water;
       this->coolLastMs = millis();
       return;
     }
     if (this->coolLastMs == 0) {
-      this->coolLastC = bottom;
+      this->coolLastC = water;
       this->coolLastMs = millis();
       return;
     }
@@ -299,33 +302,33 @@ private:
     if (elapsed < 60000UL)
       return;
     const float hours = static_cast<float>(elapsed) / 3600000.0f;
-    float sample = (this->coolLastC - bottom) / hours;
+    float sample = (this->coolLastC - water) / hours;
     if (sample < 0.0f)
       sample = 0.0f;
     this->coolRate = this->coolHave ? (this->coolRate * 0.7f + sample * 0.3f)
                                     : sample;
     this->coolHave = true;
-    this->coolLastC = bottom;
+    this->coolLastC = water;
     this->coolLastMs = millis();
   }
 
-  // Ask the probe for temperatures. One command per span so 0x02 is not
-  // written in the same tick as the ultrasonic 0x01. WellWare.md.
-  void serviceWellWare() {
-    this->wellWareSpanTaken = false;
-#ifdef WELL_MEASURE_UART_47K
-    if (this->listeningForHello()) {
-      while (Serial3.available())
-        this->noteWellWareByte(static_cast<uint8_t>(Serial3.read()));
-      return;
-    }
-    if (!this->wellWareSeen || !spanLg.active())
-      return;
-    if (this->wellWareHaveTemps && millis() - this->wellWarePollMs < 30000UL)
-      return;
-    if (this->isWellReadSent && Serial3.available())
-      return;
+  void printWellWareSlot(const __FlashStringHelper *name, uint8_t slot) {
+    if (!wellware::tempOk(this->wellWareT[slot]))
+      cmd.print(name, F("--"));
+    else
+      cmd.print(name, wellware::tempC(this->wellWareT[slot]));
+  }
 
+  void printWellWare() {
+    cmd.print(F("Present:"), this->wellWareSeen ? F("yes") : F("no"));
+    cmd.print(F("Answered:"), this->wellWareHaveTemps ? F("yes") : F("no"));
+    this->printWellWareSlot(F("Water:"), wellware::Water);
+    this->printWellWareSlot(F("Outside:"), wellware::Outside);
+    this->printWellWareSlot(F("Pump:"), wellware::MainPump);
+  }
+
+  // Send 0x02 and keep the reply. A parsed frame means the probe is there.
+  bool askWellWare() {
     while (Serial3.available())
       Serial3.read();
     Serial3.write(wellware::ASK);
@@ -339,12 +342,14 @@ private:
         buf[count++] = static_cast<uint8_t>(Serial3.read());
     }
     int16_t temps[wellware::TEMP_SLOTS];
-    if (wellware::parseTemps(buf, count, temps)) {
+    const bool answered = wellware::parseTemps(buf, count, temps);
+    if (answered) {
       for (uint8_t slot = 0; slot < wellware::TEMP_SLOTS; ++slot) {
         this->wellWareT[slot] = temps[slot];
         if (wellware::tempOk(temps[slot]))
           this->wellWareEverOk = true;
       }
+      this->wellWareSeen = true;
       this->wellWareHaveTemps = true;
       this->wellWarePollMs = millis();
       this->noteCooling();
@@ -352,6 +357,41 @@ private:
     while (Serial3.available())
       Serial3.read();
     this->wellWareSpanTaken = true;
+    return answered;
+  }
+
+  // Ask the probe for temperatures. One command per span so 0x02 is not
+  // written in the same tick as the ultrasonic 0x01. WellWare.md.
+  // ware.ok 1 forces one ask on the next pass.
+  void serviceWellWare() {
+    this->wellWareSpanTaken = false;
+#ifdef WELL_MEASURE_UART_47K
+    const bool force = this->wellWareForceAsk;
+    this->wellWareForceAsk = false;
+    if (!force) {
+      if (this->listeningForHello()) {
+        while (Serial3.available())
+          this->noteWellWareByte(static_cast<uint8_t>(Serial3.read()));
+        return;
+      }
+      // The boot hello can finish before the Mega is listening. Keep
+      // asking. A parsed reply marks the probe present.
+      if (!spanLg.active())
+        return;
+      if (this->wellWarePollMs != 0 &&
+          millis() - this->wellWarePollMs < 30000UL)
+        return;
+      if (this->isWellReadSent && Serial3.available())
+        return;
+    }
+
+    const bool answered = this->askWellWare();
+    if (!answered)
+      this->wellWarePollMs = millis();
+    if (force) {
+      cmd.print(F("Request:"), answered ? F("answered") : F("no answer"));
+      this->printWellWare();
+    }
 #endif
   }
 
@@ -572,6 +612,15 @@ private:
     if (cmd.set(F("well:tmp"), tmp, F("Overwrite well water temperature."))) {
       this->wellWaterTemp = tmp;
       cmd.print(F("Changed water temp:"), this->wellWaterTemp);
+    }
+
+    if (cmd.show(F("ware.ok"), F("Is WellWare there, and did it answer.")))
+      this->printWellWare();
+
+    uint8_t ask = 0;
+    if (cmd.set(F("ware.ok"), ask, F("1 asks WellWare for temperatures."))) {
+      if (ask != 0)
+        this->wellWareForceAsk = true;
     }
   }
 };

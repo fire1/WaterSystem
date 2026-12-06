@@ -181,9 +181,9 @@ Final gatekeeper on top of mode intent and manual buttons.
 1. **Mutual exclusion** — well and main pumps must never run together; both stop + alarm on conflict.
 2. **Dry run / overfill** — main stops if well ≥ 90 cm or main ≤ 20 cm; well stops if main full.
 3. **Overtime fallback** — if sensors stick: well 15 min (`OPT_WELL_OVERTIME`), main 30 min (`OPT_MAIN_OVERTIME`).
-4. **Cold protection** — no automatic main-pump start below `OPT_PROTECT_COLD` (14 °C RTC) unless that pump ran within the last 2 h (head still warm). The well pump is not blocked. The manual main button is unchanged.
+4. **Cold protection** — no automatic main-pump start below `OPT_PROTECT_COLD` (14 °C RTC) unless that pump ran within the last 2 h (head still warm). The well pump is not blocked. The manual main button is unchanged by that air rule. A WellWare reading of the main pump below 1.5 °C blocks every start of that pump, including the button, and shows `Pump too cold!`.
 5. **Daytime** — optional `OPT_DAYTIME_WELL` / `OPT_NIGHTTIME_WELL` via RTC.
-6. **SSR heat** (`Heat.h`) — NTC MF52 on A9; emergency shutdown + fan on pin 2 above `stopMaxTemp` (90 °C).
+6. **SSR heat** (`Heat.h`) — MF52AT on A9, 5 kΩ from 5 V, NTC to ground. Steinhart–Hart from the MF52 datasheet, self-heat removed, then −10 °C (ADC 553 reads 27 °C, ADC 493 reads 33 °C). Fan from 40 °C, alarm at 80 °C, both pumps off at 90 °C. The well-tank sensors use a separate curve.
 7. **Main tank leak** (`Main.h` + `Rule::handleMainLeak`) — steady-drain rate sampling; night vs day thresholds.
 
 Startup waits `RULE_START_WAIT` (1.5 s) so sensors can settle before decisions.
@@ -229,7 +229,7 @@ Startup waits `RULE_START_WAIT` (1.5 s) so sensors can settle before decisions.
 ## Persistence & Debug
 
 - **EEPROM** (`Data.h`): well mode @ address 2, main tank mode @ 1.
-- **Serial commands** (`CmdSerial`, `ENABLE_CMD`): `well`, `main`, `mpwr`, `well:tmp`, `timer:on/off`, `well:pump`, `help`.
+- **Serial commands** (`CmdSerial`, `ENABLE_CMD`): `well`, `main`, `mpwr`, `well:tmp`, `ware.ok`, `timer:on/off`, `well:pump`, `help`. `ware.ok show` prints whether the probe sent a hello and whether a temperature frame was parsed. `ware.ok 1` sends `0x02` once.
 - **DEBUG** macro in `Glob.h` enables `dbg()` / `dbgLn()` on USB Serial @ 9600.
 
 ---

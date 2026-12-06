@@ -13,11 +13,16 @@ constexpr uint8_t ASK = 0x02;  // Mega -> probe. Sensor commands 0x01/0x00/0x55 
 constexpr uint8_t HELLO_H = 'H';
 constexpr uint8_t HELLO_I = 'I';
 constexpr int16_t TEMP_MISSING = 32767;
-constexpr uint8_t TEMP_SLOTS = 4;
+constexpr uint8_t TEMP_SLOTS = 3;
 constexpr uint8_t HELLO_LEN = 5;
-constexpr uint8_t TEMP_LEN = 12; // mark, ask, count, 4 x int16, checksum
+// mark, ask, count, then one record per slot, then checksum.
+// A record is the binary address (0, 1, 2) and a big-endian int16. No text.
+constexpr uint8_t TEMP_RECORD = 3;
+constexpr uint8_t TEMP_LEN = 3 + TEMP_SLOTS * TEMP_RECORD + 1;
 
-enum Slot : uint8_t { Hood = 0, Bottom = 1, Pump = 2, Outside = 3 };
+// Address 0 is A0 well water, on a buoy at the surface.
+// Address 1 is A1 outside air. Address 2 is A2 main pump.
+enum Slot : uint8_t { Water = 0, Outside = 1, MainPump = 2 };
 
 inline uint8_t checksum(const uint8_t *bytes, uint8_t count) {
   uint16_t sum = 0;
@@ -52,10 +57,12 @@ inline void writeTemps(const int16_t temps[TEMP_SLOTS], uint8_t out[TEMP_LEN]) {
   out[0] = MARK;
   out[1] = ASK;
   out[2] = TEMP_SLOTS;
-  for (uint8_t i = 0; i < TEMP_SLOTS; ++i) {
-    const uint16_t word = static_cast<uint16_t>(temps[i]);
-    out[3 + i * 2] = static_cast<uint8_t>(word >> 8);
-    out[4 + i * 2] = static_cast<uint8_t>(word);
+  for (uint8_t slot = 0; slot < TEMP_SLOTS; ++slot) {
+    const uint8_t at = static_cast<uint8_t>(3 + slot * TEMP_RECORD);
+    const uint16_t word = static_cast<uint16_t>(temps[slot]);
+    out[at] = slot;
+    out[at + 1] = static_cast<uint8_t>(word >> 8);
+    out[at + 2] = static_cast<uint8_t>(word);
   }
   out[TEMP_LEN - 1] = checksum(out, TEMP_LEN - 1);
 }
@@ -68,11 +75,18 @@ inline bool parseTemps(const uint8_t *bytes, uint8_t count, int16_t temps[TEMP_S
       continue;
     if (checksum(bytes + i, TEMP_LEN - 1) != bytes[i + TEMP_LEN - 1])
       continue;
+    bool addressesOk = true;
     for (uint8_t slot = 0; slot < TEMP_SLOTS; ++slot) {
+      const uint8_t at = static_cast<uint8_t>(i + 3 + slot * TEMP_RECORD);
+      if (bytes[at] != slot) {
+        addressesOk = false;
+        break;
+      }
       temps[slot] = static_cast<int16_t>(
-          (static_cast<uint16_t>(bytes[i + 3 + slot * 2]) << 8) |
-          bytes[i + 4 + slot * 2]);
+          (static_cast<uint16_t>(bytes[at + 1]) << 8) | bytes[at + 2]);
     }
+    if (!addressesOk)
+      continue;
     return true;
   }
   return false;

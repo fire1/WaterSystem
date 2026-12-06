@@ -63,6 +63,7 @@ private:
   String warnMessage = "";
   bool warnWellFault = false;
   bool warnCold = false;
+  bool warnPumpFreeze = false;
 #ifdef OPT_DAYTIME_WELL
   bool warnDay = false;
 #endif
@@ -276,6 +277,10 @@ protected:
     if (!ctrlMain.isOn() && !ctrlWell.isOn() && read->atNorm()) {
       if (this->mainIsColdBlocked()) {
         this->warnEdge(this->warnCold, true, F("Too cold to run!"));
+        return;
+      }
+      if (defrost::mainPumpStartBlocked(read->wellWareSnap())) {
+        this->warnEdge(this->warnPumpFreeze, true, F("Pump too cold!  "));
         return;
       }
 
@@ -592,6 +597,10 @@ protected:
     return tankLevel - LevelSensorMainMax;
   }
 
+  // Idle sits for days. Pumping modes keep their own break: 2–3 °C is
+  // not a reason to replace them. WellWare.md.
+  virtual bool defrostWhenIdle() const { return false; }
+
   virtual RunWell well(Read *read) = 0;
 
   virtual mainTank::Intent mainTransfer(Read *read) {
@@ -657,20 +666,15 @@ public:
 
     if (!ctrlWell.isOn()) {
       if (spanLg.active()) {
-        // Auto-defrost uses the probe without changing the saved mode.
-        // See WellWare/WellWare.md.
-        defrost::Snap snap = read->wellWareSnap();
-        if (this->time != nullptr && this->time->isConn()) {
-          snap.month = static_cast<uint8_t>(this->time->now().month());
-          snap.seasonKnown = true;
-        }
-        if (wellStore::autoOn() && defrost::autoHold(snap)) {
-          const defrost::Plan plan =
-              defrost::schedule(snap, read->getWellLevel());
-          runWell = plan.hold ? RunWell{0, 0}
-                              : RunWell{plan.runtimeMin, plan.breakMin};
-        } else {
-          runWell = this->well(read);
+        runWell = this->well(read);
+        // Only an idle mode yields to the freeze cycle, and only while
+        // the surface water is below 2 °C. WellWare.md.
+        if (this->defrostWhenIdle() && wellStore::autoOn()) {
+          const defrost::Snap snap = read->wellWareSnap();
+          if (snap.present && snap.waterOk && snap.water < defrost::FREEZE_C &&
+              runWell.breaktime > defrost::BREAK_SOON_MIN) {
+            runWell = RunWell{defrost::RUN_MIN, defrost::BREAK_SOON_MIN};
+          }
         }
       }
     }
@@ -679,6 +683,8 @@ public:
 
     if (!this->mainIsColdBlocked())
       this->warnEdge(this->warnCold, false, F("Too cold to run!"));
+    if (!defrost::mainPumpStartBlocked(read->wellWareSnap()))
+      this->warnEdge(this->warnPumpFreeze, false, F("Pump too cold!  "));
 
     if (!ctrlMain.isOn()) {
       if (this->main(read))

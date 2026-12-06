@@ -13,10 +13,14 @@ constexpr float TANK_HEIGHT_M = 1.0f;
 // Match Glob.h LevelSensorWellMax / LevelSensorWellMin (distance, cm).
 constexpr uint8_t SENSOR_FULL_CM = 20;
 constexpr uint8_t SENSOR_EMPTY_CM = 110;
-constexpr float FREEZE_C = 2.5f;
+// The water sensor rides a buoy on the surface. Ice starts there, so a
+// run begins when that water is below 2 °C.
+constexpr float FREEZE_C = 2.0f;
 constexpr float SAFE_C = 6.0f;
-constexpr float PUMP_HEAD_COLD_C = 1.0f;
-constexpr float HOOD_COLD_C = 0.0f;
+constexpr float MAIN_PUMP_COLD_C = 1.0f;
+// Below this, the main pump stays off. The sensor is on the pump.
+constexpr float MAIN_PUMP_NO_START_C = 1.5f;
+constexpr float OUTSIDE_COLD_C = 0.0f;
 constexpr float START_U_W_M2K = 5.0f;
 constexpr float WATER_SPECIFIC_HEAT = 4180.0f;
 constexpr uint8_t RUN_MIN = 12;
@@ -27,14 +31,14 @@ constexpr uint8_t FIXED_BREAK_MIN = 50;
 
 struct Snap {
   bool present = false;
-  bool bottomOk = false;
-  bool hoodOk = false;
-  bool pumpOk = false;
-  float bottom = 0;
-  float hood = 0;
-  float pump = 0;
+  bool waterOk = false;
+  bool outsideOk = false;
+  bool mainPumpOk = false;
+  float water = 0;
+  float outside = 0;
+  float mainPump = 0;
   bool haveRate = false;
-  float coolCPerHour = 0; // positive when the bottom water is cooling
+  float coolCPerHour = 0; // positive when the well water is cooling
   bool seasonKnown = false;
   uint8_t month = 0;
 };
@@ -62,8 +66,8 @@ inline float waterDepthM(uint8_t sensorCm) {
 inline float fallbackCoolCPerHour(float waterC, float airC, float depthM) {
   if (depthM < 0.15f)
     depthM = 0.15f;
-  const float area = (TANK_LEN_M * TANK_WID_M) +
-                     (2.0f * (TANK_LEN_M + TANK_WID_M) * depthM);
+  const float area =
+      (TANK_LEN_M * TANK_WID_M) + (2.0f * (TANK_LEN_M + TANK_WID_M) * depthM);
   const float massKg = TANK_LEN_M * TANK_WID_M * depthM * 1000.0f;
   const float delta = waterC - airC;
   if (delta <= 0.0f || massKg < 1.0f)
@@ -72,8 +76,12 @@ inline float fallbackCoolCPerHour(float waterC, float airC, float depthM) {
   return (watts / (massKg * WATER_SPECIFIC_HEAT)) * 3600.0f;
 }
 
+inline bool mainPumpStartBlocked(const Snap &snap) {
+  return snap.mainPumpOk && snap.mainPump < MAIN_PUMP_NO_START_C;
+}
+
 inline bool readingsUsable(const Snap &snap) {
-  return snap.bottomOk || snap.hoodOk || snap.pumpOk;
+  return snap.waterOk || snap.outsideOk || snap.mainPumpOk;
 }
 
 inline bool danger(const Snap &snap) {
@@ -81,14 +89,7 @@ inline bool danger(const Snap &snap) {
     return false;
   if (!readingsUsable(snap))
     return snap.seasonKnown && freezeSeason(snap.month);
-  if (snap.bottomOk && snap.bottom <= FREEZE_C)
-    return true;
-  if (snap.pumpOk && snap.pump <= PUMP_HEAD_COLD_C)
-    return true;
-  if (snap.hoodOk && snap.hood <= HOOD_COLD_C && snap.bottomOk &&
-      snap.bottom < SAFE_C && snap.haveRate && snap.coolCPerHour > 0.0f)
-    return true;
-  return false;
+  return snap.waterOk && snap.water < FREEZE_C;
 }
 
 inline bool recovered(const Snap &snap) {
@@ -96,13 +97,7 @@ inline bool recovered(const Snap &snap) {
     return true;
   if (!readingsUsable(snap))
     return snap.seasonKnown && !freezeSeason(snap.month);
-  const bool waterSafe = !snap.bottomOk || snap.bottom >= SAFE_C;
-  const bool hoodSafe = !snap.hoodOk || snap.hood > HOOD_COLD_C;
-  const bool pumpSafe = !snap.pumpOk || snap.pump > PUMP_HEAD_COLD_C;
-  if (!snap.bottomOk)
-    return hoodSafe && pumpSafe &&
-           (!snap.seasonKnown || !freezeSeason(snap.month));
-  return waterSafe && hoodSafe && pumpSafe;
+  return !snap.waterOk || snap.water >= FREEZE_C;
 }
 
 inline bool updateHold(const Snap &snap, bool &held) {
@@ -144,48 +139,20 @@ inline uint16_t clampBreak(float minutes) {
   return static_cast<uint16_t>(minutes);
 }
 
+// 12 min on and 15 min off only while the surface water is below 2 °C.
+// At 2 °C and above the selected mode keeps its own break.
 inline Plan schedule(const Snap &snap, uint8_t wellSensorCm) {
+  (void)wellSensorCm;
   if (!snap.present)
     return fixedCycle(false);
 
   if (!readingsUsable(snap))
     return fixedCycle(snap.seasonKnown && freezeSeason(snap.month));
 
-  if ((snap.bottomOk && snap.bottom <= FREEZE_C) ||
-      (snap.pumpOk && snap.pump <= PUMP_HEAD_COLD_C))
+  if (snap.waterOk && snap.water < FREEZE_C)
     return soon();
 
-  if (!snap.bottomOk) {
-    if (snap.hoodOk && snap.hood <= HOOD_COLD_C)
-      return soon();
-    return fixedCycle(false);
-  }
-
-  const bool hoodSafe = !snap.hoodOk || snap.hood > HOOD_COLD_C;
-  const bool pumpSafe = !snap.pumpOk || snap.pump > PUMP_HEAD_COLD_C;
-  if (snap.bottom >= SAFE_C && hoodSafe && pumpSafe)
-    return fixedCycle(false);
-
-  float rate = snap.coolCPerHour;
-  if (!snap.haveRate || rate < 0.0f) {
-    const float air = snap.hoodOk ? snap.hood : 0.0f;
-    rate = fallbackCoolCPerHour(snap.bottom, air, waterDepthM(wellSensorCm));
-  }
-  if (rate < 0.02f)
-    return fixedCycle(true);
-
-  float hours = (snap.bottom - FREEZE_C) / rate - MARGIN_HOURS;
-  if (snap.hoodOk && snap.hood <= HOOD_COLD_C && snap.haveRate &&
-      snap.coolCPerHour > 0.0f)
-    hours *= 0.5f;
-  if (hours < 0.0f)
-    hours = 0.0f;
-
-  Plan plan;
-  plan.hold = false;
-  plan.runtimeMin = RUN_MIN;
-  plan.breakMin = clampBreak(hours * 60.0f);
-  return plan;
+  return fixedCycle(false);
 }
 
 } // namespace defrost

@@ -16,6 +16,8 @@ public:
     // Title displayed on LCD
     const __FlashStringHelper *title() override { return F("Idle / 3d"); }
 
+    bool defrostWhenIdle() const override { return true; }
+
     RunWell well(Read* read) override {
 
         // In this mode, we ignore levels and drift correction.

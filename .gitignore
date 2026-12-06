@@ -6,3 +6,6 @@ src/main.cpp
 src/lib/
 .fleet/
 build/
+
+# Bench notes. Not part of the public hardware description.
+/docs/private/

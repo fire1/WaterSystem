@@ -20,6 +20,7 @@ private:
   bool isEditLast =
       true; // TRUE - Since welcome message begin with blink this will strop it.
   uint8_t toggleClock = 0;
+  uint8_t toggleWare = 0;
 
   /**
    * Draw level from 0 to 10 bars
@@ -208,9 +209,9 @@ private:
   void infoTime(DrawInterface *dr) {
     dr->noEdit();
     lcd.setCursor(0, 0);
-    
-    
-    if(toggleClock>40) toggleClock=0;
+
+    if (toggleClock > 40)
+      toggleClock = 0;
     if (toggleClock++ > 20) {
       if (time->isConn()) {
         // format 00-00 0000-00-00
@@ -344,7 +345,7 @@ private:
     lcd.write((char)1);
 
     lcd.print(F(" "));
-    lcd.print(F("On "));
+    lcd.print(F("RL "));
     lcd.print(formatNumTemp(heat->getTemperature()));
     lcd.write((char)1);
 
@@ -354,31 +355,19 @@ private:
     lcd.print(F("  "));
   }
 
-  void formatDeci4(int16_t deci, char out[5]) {
-    if (!wellware::tempOk(deci)) {
-      out[0] = '-';
-      out[1] = '-';
-      out[2] = ' ';
-      out[3] = ' ';
-      out[4] = '\0';
+  // Label is 11 columns, value is 5: "00.1C" or "--   ". The row is 16.
+  void printWareLine(const __FlashStringHelper *label, uint8_t slot) {
+    lcd.print(label);
+    if (!wellware::tempOk(read->wellWareDeci(slot))) {
+      lcd.print(F("--   "));
       return;
     }
-    int value = deci;
-    if (value < 0)
-      value = -value;
-    const int whole = value / 10;
-    const int frac = value % 10;
-    if (deci < 0 && whole >= 10)
-      snprintf(out, 5, "-%2d.", whole);
-    else if (deci < 0)
-      snprintf(out, 5, "-%d.%d", whole, frac);
-    else if (whole >= 10)
-      snprintf(out, 5, "%02d.%d", whole, frac);
-    else
-      snprintf(out, 5, " %d.%d", whole, frac);
+    lcd.print(formatNumTemp(wellware::tempC(read->wellWareDeci(slot))));
+    lcd.write((char)1);
   }
 
-  // Probe temperatures. Shown only after the boot hello. WellWare.md.
+  // Probe temperatures. Shown after a hello or a temperature reply.
+  // Row 0 cycles TankWater, MainPump, AirOutsid. WellWare.md.
   void infoWellWare(DrawInterface *dr) {
     if (!read->wellWarePresent()) {
       dr->noEdit();
@@ -391,14 +380,18 @@ private:
       dr->noEdit();
     }
 
-    char hood[5], bottom[5], pump[5], line[17];
-    this->formatDeci4(read->wellWareDeci(wellware::Hood), hood);
-    this->formatDeci4(read->wellWareDeci(wellware::Bottom), bottom);
-    this->formatDeci4(read->wellWareDeci(wellware::Pump), pump);
-    snprintf(line, sizeof(line), "H%s B%sP%s", hood, bottom, pump);
+    if (toggleWare > 59)
+      toggleWare = 0;
+    const uint8_t phase = toggleWare++ / 20;
 
     lcd.setCursor(0, 0);
-    lcd.print(line);
+    if (phase == 0)
+      this->printWareLine(F("TankWater: "), wellware::Water);
+    else if (phase == 1)
+      this->printWareLine(F("MainPump:  "), wellware::MainPump);
+    else
+      this->printWareLine(F("AirOutsid: "), wellware::Outside);
+
     lcd.setCursor(0, 1);
     if (wellStore::autoOn())
       lcd.print(F("Auto defrost ON "));
@@ -632,10 +625,10 @@ public:
 
       //
       // Backward menu 3
-    case MenuInfo_Warn:
-      return this->infoWarn(dr); // Show last warning
     case MenuInfo_WellWare:
       return this->infoWellWare(dr);
+    case MenuInfo_Warn:
+      return this->infoWarn(dr); // Show last warning
       //
       // Backward menu 2
     case MenuInfo_Heat:

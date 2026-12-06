@@ -1,13 +1,13 @@
 # NTC wiring
 
-Bench check for the four WellWare temperature inputs, before the probe is fitted on the tank. The numbers are what `ntcCelsius()` in `Ntc.h` reports. The curve is the DS18B20 fit from the Uno accuracy test: 10 kΩ from 5 V to the pin, NTC to ground.
+Bench check for the three WellWare temperature inputs, before the probe is fitted on the tank. The numbers are what `ntcCelsius()` in `Ntc.h` reports. The curve is the DS18B20 fit from the Uno accuracy test: 10 kΩ from 5 V to the pin, NTC to ground.
 
 ## Circuit
 
-Each of A0–A3 has its own divider. A4 and A5 are spare and have no divider.
+Each of A0–A2 has its own divider. A3, A4, and A5 are spare and have no divider.
 
 ```
-AVCC 5 V ---- 10 kΩ ----+---- A0 / A1 / A2 / A3
+AVCC 5 V ---- 10 kΩ ----+---- A0 / A1 / A2
                         |
                        NTC
                         |
@@ -20,10 +20,9 @@ ATmega8, DIP-28:
 
 | Signal | Pin |
 | --- | --- |
-| A0, hood air | 23, PC0 |
-| A1, bottom water | 24, PC1 |
-| A2, pump head | 25, PC2 |
-| A3, outside air | 26, PC3 |
+| A0, well water, on a buoy at the surface | 23, PC0 |
+| A1, outside air | 24, PC1 |
+| A2, main pump | 25, PC2 |
 | AVCC | 20 |
 | VCC | 7 |
 | GND | 8 and 22 |
@@ -48,4 +47,4 @@ Resistance is `(10000 × V) / (5 − V)`. Temperature is the straight 1/T line t
 
 The ready lines from that same board agreed with a DS18B20 within 0.2 °C: 20.8 against 21.0, 7.2 against 7.3, and 1.9 against 2.0.
 
-Hotter than 23 °C, the 20.7–23 °C segment is not extended. Beta 3985 continues from 4819 Ω. That is the cold-end fit of this NTC, and it is what the SSR heatsink uses above room temperature. On the 10 kΩ divider, about ADC 193 is 40 °C and about ADC 40 is 90 °C.
+Hotter than 23 °C, the 20.7–23 °C segment is not extended. Beta 3985 continues from 4819 Ω. On this 10 kΩ divider, about ADC 193 is 40 °C and about ADC 40 is 90 °C.

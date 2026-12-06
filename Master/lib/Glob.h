@@ -213,8 +213,8 @@ const uint8_t MenuPump_Well = 5;
 const uint8_t MenuPump_Main = 6;
 const uint8_t MenuInfo_Time = 255;
 const uint8_t MenuInfo_Heat = 254;
-const uint8_t MenuInfo_Warn = 253;
-const uint8_t MenuInfo_WellWare = 252; // probe temperatures; WellWare/WellWare.md
+const uint8_t MenuInfo_WellWare = 253; // after heat, before the last warning
+const uint8_t MenuInfo_Warn = 252;
 //
 // Warn (notification) screens
 const uint8_t MenuWarn_Heat = 7;

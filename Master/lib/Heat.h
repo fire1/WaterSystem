@@ -6,9 +6,22 @@
 #define Heat_h
 
 #include "Glob.h"
-#include "Ntc.h"
 
-// Same NTC and 10 kΩ divider as WellWare/Ntc.h.
+// SSR heatsink, Mega pin A9. MF52AT from the pin to ground, 5 kΩ from 5 V
+// to the pin. This reading is only for the pump SSRs and their fan.
+// The well-tank sensors use a different curve.
+//
+// Steinhart–Hart coefficients are the MF52 datasheet values.
+// cfK, 2.5 mW/°C, takes off self-heating. The result is then shifted by
+// −10 °C, the offset this board was checked with: ADC 553 is 27 °C,
+// ADC 493 is 33 °C. Fan from 40 °C (ADC 423), alarm at 80 °C (ADC 157),
+// both pumps off at 90 °C (ADC 121).
+const int Rc = 5000;
+const int Vcc = 5;
+const float cfA = 1.11492089e-3;
+const float cfB = 2.372075385e-4;
+const float cfC = 6.954079529e-8;
+const float cfK = 2.5;
 
 
 class Heat {
@@ -115,13 +128,6 @@ private:
 
 
 
-        //this->heat = map(TempRead.mean, 553, 493, 27, 33);
-        // raw = C*
-        // 553 = 27
-        // 493 = 32
-
-        // 325 - max
-
         this->heat = calculate_mf52(TempRead.mean);
     }
 
@@ -147,46 +153,27 @@ private:
         //
         // Show internal values for cooling fan / SSR heat.
         if (cmd.show(F("cool"),  F("Shows fan speed PWM."))) cmd.print(F("Cool:"), this->fan);
-        if (cmd.show(F("heat"),  F("Shows SSR temperature."))) cmd.print(F("Heat:"), this->heat);
-        if (cmd.show(F("mf52"),F("Calculate temperature for SSR."))){
-            cmd.print(F("Input from mean value: "),TempRead.mean);
-            cmd.print(F("Result temperature: "), calculate_mf52(TempRead.mean));
+        if (cmd.show(F("heat"), F("SSR heatsink temperature in C."))) cmd.print(F("Heat C:"), this->heat);
+        if (cmd.show(F("mf52"), F("Averaged A9 reading and the MF52 temperature in C."))){
+            cmd.print(F("ADC mean: "), TempRead.mean);
+            cmd.print(F("MF52 C: "), calculate_mf52(TempRead.mean));
         }
     }
 
 
-    /**
-    * Temperature from the shared NTC curve (10 kΩ pull-up). A shorted
-    * input reads hot so the pumps still stop.
-    *
-    * Previous version, git 2385ecc (5 kΩ pull-up, Steinhart–Hart, −10 °C).
-    * At room temperature, about 1.9 V (ADC ~390) means this 10 kΩ curve.
-    * About 2.8 V (ADC ~570) means the pull-up is 5 kΩ: restore the
-    * function and constants below.
-    *
-    *   const int Rc = 5000;
-    *   const int Vcc = 5;
-    *   const float cfA = 1.11492089e-3;
-    *   const float cfB = 2.372075385e-4;
-    *   const float cfC = 6.954079529e-8;
-    *   const float cfK = 2.5;
-    *
-    *   float calculate_mf52(int raw) {
-    *       float V = float(raw) / 1024 * Vcc;
-    *       float R = (Rc * V) / (Vcc - V);
-    *       float logR = log(R);
-    *       float R_th = 1.0 / (cfA + cfB * logR + cfC * logR * logR * logR);
-    *       float kelvin = R_th - V * V / (cfK * R) * 1000;
-    *       float celsius = kelvin - 273.15;
-    *       return celsius - 10;
-    *   }
-    */
+    // ADC 0 is a shorted NTC. Report it hot so the pumps still stop.
+    // A normal reading uses the 5 kΩ divider and the constants above.
     float calculate_mf52(int raw) {
         if (raw < 1)
             return 150.0f;
-        if (raw > 1023)
-            return 0.0f;
-        return wellware::ntcFromOhms(wellware::ntcOhms(raw));
+
+        float V = float(raw) / 1024 * Vcc;
+        float R = (Rc * V) / (Vcc - V);
+        float logR = log(R);
+        float R_th = 1.0 / (cfA + cfB * logR + cfC * logR * logR * logR);
+        float kelvin = R_th - V * V / (cfK * R) * 1000;
+        float celsius = kelvin - 273.15;
+        return celsius - 10;
     }
 
     /**

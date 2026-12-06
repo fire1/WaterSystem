@@ -366,6 +366,11 @@ public:
         }
 
         if (this->onClick(pump->getBtn())) {
+            if (pump->getPin() == pinMainPump && !pump->isOn() &&
+                defrost::mainPumpStartBlocked(read->wellWareSnap())) {
+                this->warn(MenuWarn_Rule, String(F("Pump too cold!  ")));
+                return;
+            }
             pump->clearTerminate();   // As human interaction is made, we will clear terminate.
             pump->toggle();  // Pass overwrite state
 

@@ -1,6 +1,6 @@
 # Bench ATmega8 hardware
 
-Private bench notes. This folder is gitignored. The public WellWare description stays in `WellWare/WellWare.md`.
+Private bench notes. This file is tracked as private notes. Other files in this folder stay gitignored. The public WellWare description stays in `WellWare/WellWare.md`.
 
 ## Crystal fitted 2026-12-06
 
@@ -19,6 +19,14 @@ A quartz crystal cannot be pulled 8% by the load capacitors. The specified load 
 On the CH340 (`1a86:7523`, `/dev/ttyUSB0`) a 9600 listen is broken characters. A 10400 listen is exact `hi` plus CR LF, three lines in 0.85 s. That rate is `10400 × 416 ≈ 4.326 MHz`.
 
 The oscillator in use is the previous ~4.332 MHz crystal. The Philips 4.000 MHz part is not the one clocking the chip: it is not across XTAL1 (pin 9, PB6) and XTAL2 (pin 10, PB7), or the old crystal is still in that circuit.
+
+## Reset from the USB-TTL DTR pin
+
+Pin 1 needs a 10 kΩ pull-up to 5 V. DTR must not land straight on pin 1. A stick that holds DTR low while the serial port is open then holds the chip in reset: upload still works, because avrdude only pulses reset, and the sketch never runs so the UART stays silent.
+
+Put a 100 nF ceramic capacitor in series: adapter DTR, capacitor, pin 1. The falling edge resets the chip, then the 10 kΩ pull-up lets pin 1 rise again. A 1N4148 from pin 1 to 5 V, band toward 5 V, clips the positive kick when DTR rises. Do not add the 10 µF from pin 1 to GND. That part is only for the Uno while it is the ISP programmer, and on this chip it swallows the reset pulse.
+
+If unplugging DTR makes the older stick print `hi`, this capacitor is the fix. If it still stays silent with DTR unplugged, the stick is buffering and the reset wiring is not the cause.
 
 ## UART adapter
 
