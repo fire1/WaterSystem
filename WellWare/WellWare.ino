@@ -16,29 +16,51 @@ const uint8_t kLinkLed = 13;
 const unsigned long kLinkLedMs = 80;
 unsigned long linkLedOffAt = 0;
 
-// Drop the first two samples, then accept the channel after it has stayed
-// within 0.5 °C for 120 s. Until then the slot is reported missing.
-const uint8_t kSkipSamples = 2;
+// Show the latest sample at once. After it has stayed within 0.5 °C for
+// 120 s, report a smoothed value and mark that channel settled.
 const float kSettleBandC = 0.5f;
 const unsigned long kSettleMs = 120000;
 const unsigned long kSampleMs = 1000;
+const uint8_t kMissesBeforeDrop = 3;
 
 struct Settle {
   float anchor = 0.0f;
+  float smooth = 0.0f;
   unsigned long since = 0;
-  uint8_t samples = 0;
+  uint8_t misses = 0;
   bool armed = false;
   bool ready = false;
+  int16_t published = wellware::TEMP_MISSING;
 };
 
 Settle settle[wellware::TEMP_SLOTS];
 unsigned long lastSampleMs = 0;
 
-int averagedRaw(uint8_t pin) {
+int16_t deciFromC(float celsius) {
+  const int scaled =
+      static_cast<int>(celsius * 10.0f + (celsius >= 0.0f ? 0.5f : -0.5f));
+  if (scaled < -400 || scaled > 1000)
+    return wellware::TEMP_MISSING;
+  return static_cast<int16_t>(scaled);
+}
+
+// The first conversion after a channel change still holds the previous
+// pin. Water is read after the pump, so that leftover sample was enough
+// to keep water outside the 0.5 °C band whenever the other sensors were
+// connected. Discard it, then average.
+int readChannel(uint8_t pin) {
+  analogRead(pin);
   long total = 0;
   for (uint8_t sample = 0; sample < 4; ++sample)
     total += analogRead(pin);
   return static_cast<int>(total / 4);
+}
+
+void forgetSlot(Settle &state) {
+  if (state.misses < kMissesBeforeDrop)
+    state.misses++;
+  if (state.misses >= kMissesBeforeDrop)
+    state = Settle();
 }
 
 void sampleTemps() {
@@ -50,45 +72,60 @@ void sampleTemps() {
 
   for (uint8_t slot = 0; slot < wellware::TEMP_SLOTS; ++slot) {
     Settle &state = settle[slot];
-    const int raw = averagedRaw(kPins[slot]);
-    if (wellware::ntcRawMissing(raw)) {
-      state = Settle();
+    const int raw = readChannel(kPins[slot]);
+    const int16_t deci = wellware::ntcDeci(raw);
+    if (!wellware::tempOk(deci)) {
+      forgetSlot(state);
       continue;
     }
-    if (state.samples < kSkipSamples) {
-      state.samples++;
-      continue;
-    }
+    state.misses = 0;
     const float celsius = wellware::ntcCelsius(raw);
     if (!state.armed) {
       state.anchor = celsius;
       state.since = now;
       state.armed = true;
+      state.published = deci;
       continue;
     }
-    if (state.ready)
-      continue;
-    const float delta = celsius - state.anchor;
-    if (delta > kSettleBandC || delta < -kSettleBandC) {
-      state.anchor = celsius;
-      state.since = now;
+    if (!state.ready) {
+      state.published = deci;
+      const float delta = celsius - state.anchor;
+      if (delta > kSettleBandC || delta < -kSettleBandC) {
+        state.anchor = celsius;
+        state.since = now;
+        continue;
+      }
+      if (static_cast<unsigned long>(now - state.since) >= kSettleMs) {
+        state.ready = true;
+        state.smooth = state.anchor;
+        const int16_t held = deciFromC(state.smooth);
+        if (wellware::tempOk(held))
+          state.published = held;
+      }
       continue;
     }
-    if (static_cast<unsigned long>(now - state.since) >= kSettleMs)
-      state.ready = true;
+    state.smooth = state.smooth * 0.7f + celsius * 0.3f;
+    const int16_t held = deciFromC(state.smooth);
+    if (wellware::tempOk(held))
+      state.published = held;
   }
 }
 
-int16_t measureSlot(uint8_t slot) {
-  if (!settle[slot].ready)
-    return wellware::TEMP_MISSING;
-  return wellware::ntcDeci(averagedRaw(kPins[slot]));
+int16_t measureSlot(uint8_t slot) { return settle[slot].published; }
+
+uint8_t settledMask() {
+  uint8_t mask = 0;
+  for (uint8_t slot = 0; slot < wellware::TEMP_SLOTS; ++slot) {
+    if (settle[slot].ready && wellware::tempOk(settle[slot].published))
+      mask = static_cast<uint8_t>(mask | (1u << slot));
+  }
+  return mask;
 }
 
 uint8_t connectedMask() {
   uint8_t mask = 0;
   for (uint8_t slot = 0; slot < wellware::TEMP_SLOTS; ++slot) {
-    if (!wellware::ntcRawMissing(analogRead(kPins[slot])))
+    if (!wellware::ntcRawMissing(readChannel(kPins[slot])))
       mask = static_cast<uint8_t>(mask | (1u << slot));
   }
   return mask;
@@ -146,7 +183,7 @@ void sendTemps() {
   for (uint8_t slot = 0; slot < wellware::TEMP_SLOTS; ++slot)
     temps[slot] = measureSlot(slot);
   uint8_t frame[wellware::TEMP_LEN];
-  wellware::writeTemps(temps, frame);
+  wellware::writeTemps(temps, frame, settledMask());
   sendFrame(frame, wellware::TEMP_LEN);
 }
 

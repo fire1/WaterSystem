@@ -31,7 +31,7 @@ Leave AREF, pin 21, open. Do not tie it to another voltage.
 
 An open NTC leaves the pin at 5 V. An ADC reading above 1016 is sent as missing (`32767`). A shorted NTC holds the pin at 0 V. An ADC reading below 8 is missing. A computed temperature below −40 °C or above 100 °C is also sent as missing.
 
-The first two samples on a channel are discarded. The channel is then sent as missing until the reading has stayed within 0.5 °C for 120 seconds. After that, WellWare sends the live temperature.
+A valid sample is sent at once so the sensor can be checked. The first conversion after each channel change is discarded, then four samples are averaged. After the reading has stayed within 0.5 °C for 120 seconds, WellWare sends a smoothed temperature and marks that channel settled.
 
 ## What the firmware reports
 

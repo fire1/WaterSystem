@@ -20,11 +20,10 @@ The ultrasonic module already answers `0x01`, `0x00`, and `0x55`. WellWare does 
 The clock this firmware is built for is 4.332 MHz. A passive crystal connects to XTAL1 (pin 9, PB6) and XTAL2 (pin 10, PB7). A powered oscillator module drives pin 9 only and leaves pin 10 open. `Serial.begin(9600)` and the delays follow `F_CPU`. Built for 4.332 MHz, double-speed mode uses divider 55, which is 9670 baud, 0.7% above the Mega's 9600. The stock board definition `arduino:avr:atmegang:cpu=atmega8` is 16 MHz. Flashed that way onto this chip, the UART runs at about 2600 and the Mega does not see the hello.
 
 ```bash
-arduino-cli compile --fqbn arduino:avr:atmegang:cpu=atmega8 \
-  --build-property build.f_cpu=4332000L \
-  --build-path /tmp/wellware-4mhz \
-  WellWare
+WellWare/bin/compile.sh
 ```
+
+That script is the command above, with the clock fixed at 4.332 MHz and the hex written to `/tmp/wellware-4332`. `WellWare/bin/upload.sh` compiles the same way, then flashes through urboot on the CH340 (`urclock`, 9600). Pass `-p /dev/ttyUSB0` if the adapter is not the first USB-serial port. This is not the Uno ISP path below, and it is not the Mega's `bin/upload.sh`.
 
 Program the chip over ISP from an Arduino Uno. Load the IDE example **ArduinoISP** onto the Uno first, then put a 10 µF capacitor from the Uno RESET pin to Uno GND so opening the port does not restart that sketch. Wire the Uno to the ATmega8, and a 10 kΩ resistor from ATmega8 pin 1 to 5 V:
 
@@ -93,7 +92,7 @@ Temperature frame, 13 bytes. Each reading is a binary address and a big-endian i
 | --- | --- |
 | 0 | `0xA5` |
 | 1 | `0x02` |
-| 2 | `3` |
+| 2 | low nibble `3` (slot count). Bits 4..6 are the settle mask: bit 4 water, bit 5 outside, bit 6 main pump. All zero means the numbers are the early readings |
 | 3 | address `0x00`, well water |
 | 4–5 | well water, big-endian int16, deci-°C |
 | 6 | address `0x01`, outside air |
@@ -110,7 +109,7 @@ Pin 13 (PB5, DIP pin 19) drives an LED to ground through a resistor. The LED lig
 
 Each input is the divider in `Ntc.h`: 10 kΩ from 5 V to the pin, NTC from the pin to ground. The temperature curve is the DS18B20 fit from the Uno accuracy check. Wiring is in [`Ntc.md`](Ntc.md). An ADC reading below 8 or above 1016 means that sensor is missing.
 
-A channel drops its first two samples, then waits until the reading has stayed within 0.5 °C for 120 seconds. Until that happens the slot is sent as missing. The boot hello still reports the sensor as connected, and the Mega does not start the winter cycle during this wait. After the wait, the live temperature is sent. An open or shorted input starts the wait over.
+Each channel is shown as soon as it has a valid sample, so a sensor can be checked without waiting. The first ADC conversion after a channel change is discarded: water is measured just after the pump, and that leftover sample was enough to keep water from ever settling once air and the pump were connected. After the reading has stayed within 0.5 °C for 120 seconds the probe sends a smoothed value and sets that channel's settle bit. Until the bit is set the Mega shows the number and does not use it for defrost. Three open or shorted samples in a row clear the channel.
 
 | Pin | Place |
 | --- | --- |

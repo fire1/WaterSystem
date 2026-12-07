@@ -53,10 +53,14 @@ inline bool parseHello(const uint8_t *bytes, uint8_t count, uint8_t &mask) {
   return false;
 }
 
-inline void writeTemps(const int16_t temps[TEMP_SLOTS], uint8_t out[TEMP_LEN]) {
+// Low nibble of byte 2 is the slot count. Bits 4..6 are the settle mask:
+// bit 4 water, bit 5 outside, bit 6 main pump. A mask of 0 is the early
+// reading, sent so the screen can show the sensor before it has settled.
+inline void writeTemps(const int16_t temps[TEMP_SLOTS], uint8_t out[TEMP_LEN],
+                       uint8_t settledMask = 0) {
   out[0] = MARK;
   out[1] = ASK;
-  out[2] = TEMP_SLOTS;
+  out[2] = static_cast<uint8_t>(TEMP_SLOTS | ((settledMask & 0x07) << 4));
   for (uint8_t slot = 0; slot < TEMP_SLOTS; ++slot) {
     const uint8_t at = static_cast<uint8_t>(3 + slot * TEMP_RECORD);
     const uint16_t word = static_cast<uint16_t>(temps[slot]);
@@ -67,11 +71,13 @@ inline void writeTemps(const int16_t temps[TEMP_SLOTS], uint8_t out[TEMP_LEN]) {
   out[TEMP_LEN - 1] = checksum(out, TEMP_LEN - 1);
 }
 
-inline bool parseTemps(const uint8_t *bytes, uint8_t count, int16_t temps[TEMP_SLOTS]) {
+inline bool parseTemps(const uint8_t *bytes, uint8_t count,
+                       int16_t temps[TEMP_SLOTS], uint8_t *settledMask = nullptr) {
   if (bytes == nullptr || count < TEMP_LEN)
     return false;
   for (uint8_t i = 0; i + TEMP_LEN <= count; ++i) {
-    if (bytes[i] != MARK || bytes[i + 1] != ASK || bytes[i + 2] != TEMP_SLOTS)
+    if (bytes[i] != MARK || bytes[i + 1] != ASK ||
+        (bytes[i + 2] & 0x0F) != TEMP_SLOTS)
       continue;
     if (checksum(bytes + i, TEMP_LEN - 1) != bytes[i + TEMP_LEN - 1])
       continue;
@@ -87,6 +93,8 @@ inline bool parseTemps(const uint8_t *bytes, uint8_t count, int16_t temps[TEMP_S
     }
     if (!addressesOk)
       continue;
+    if (settledMask != nullptr)
+      *settledMask = static_cast<uint8_t>((bytes[i + 2] >> 4) & 0x07);
     return true;
   }
   return false;

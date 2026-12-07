@@ -70,6 +70,22 @@ TEST(temp_bad_address_rejected) {
   EXPECT_FALSE(wellware::parseTemps(frame, wellware::TEMP_LEN, out));
 }
 
+TEST(temp_settled_mask_roundtrip) {
+  int16_t temps[wellware::TEMP_SLOTS] = {82, 15, -15};
+  uint8_t frame[wellware::TEMP_LEN];
+  const uint8_t mask = static_cast<uint8_t>((1u << wellware::Water) |
+                                             (1u << wellware::Outside));
+  wellware::writeTemps(temps, frame, mask);
+  EXPECT_EQ(frame[2] & 0x0F, wellware::TEMP_SLOTS);
+  EXPECT_EQ(frame[2] >> 4, mask);
+  int16_t out[wellware::TEMP_SLOTS] = {};
+  uint8_t settled = 0;
+  EXPECT_TRUE(wellware::parseTemps(frame, wellware::TEMP_LEN, out, &settled));
+  EXPECT_EQ(out[wellware::Water], 82);
+  EXPECT_EQ(out[wellware::MainPump], -15);
+  EXPECT_EQ(settled, mask);
+}
+
 TEST(temp_bad_checksum_rejected) {
   int16_t temps[wellware::TEMP_SLOTS] = {10, 20, 30};
   uint8_t frame[wellware::TEMP_LEN];

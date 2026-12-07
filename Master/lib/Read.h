@@ -36,6 +36,9 @@ private:
   bool wellWareEverOk = false;
   unsigned long wellWareListenUntil = 0;
   bool wellWareHaveTemps = false;
+  // Bits 0..2: channels that finished the 120 s settle. The screen uses
+  // wellWareT before those bits are set. Defrost waits for them.
+  uint8_t wellWareSettled = 0;
   bool wellWareForceAsk = false;
   bool wellWareReportAsk = false;
   // When 0x01 went out. 0 means no distance command is waiting.
@@ -207,9 +210,16 @@ public:
         !this->wellWareEverOk &&
         (this->wellWareMask != 0 || this->wellWareHaveTemps);
     snap.present = this->wellWareSeen && !settling;
-    snap.waterOk = wellware::tempOk(this->wellWareT[wellware::Water]);
-    snap.outsideOk = wellware::tempOk(this->wellWareT[wellware::Outside]);
-    snap.mainPumpOk = wellware::tempOk(this->wellWareT[wellware::MainPump]);
+    // An early reading is on the screen already. Freeze control waits
+    // until that channel has held still. WellWare.md.
+    snap.waterOk = (this->wellWareSettled & (1u << wellware::Water)) != 0 &&
+                   wellware::tempOk(this->wellWareT[wellware::Water]);
+    snap.outsideOk =
+        (this->wellWareSettled & (1u << wellware::Outside)) != 0 &&
+        wellware::tempOk(this->wellWareT[wellware::Outside]);
+    snap.mainPumpOk =
+        (this->wellWareSettled & (1u << wellware::MainPump)) != 0 &&
+        wellware::tempOk(this->wellWareT[wellware::MainPump]);
     snap.water = wellware::tempC(this->wellWareT[wellware::Water]);
     snap.outside = wellware::tempC(this->wellWareT[wellware::Outside]);
     snap.mainPump = wellware::tempC(this->wellWareT[wellware::MainPump]);
@@ -366,17 +376,20 @@ private:
         buf[count++] = static_cast<uint8_t>(Serial3.read());
     }
     int16_t temps[wellware::TEMP_SLOTS];
-    const bool answered = wellware::parseTemps(buf, count, temps);
+    uint8_t settled = 0;
+    const bool answered = wellware::parseTemps(buf, count, temps, &settled);
     if (answered) {
+      this->wellWareSettled = settled;
       for (uint8_t slot = 0; slot < wellware::TEMP_SLOTS; ++slot) {
         this->wellWareT[slot] = temps[slot];
-        if (wellware::tempOk(temps[slot]))
+        if ((settled & (1u << slot)) != 0 && wellware::tempOk(temps[slot]))
           this->wellWareEverOk = true;
       }
       this->wellWareSeen = true;
       this->wellWareHaveTemps = true;
       this->wellWarePollMs = millis();
-      this->noteCooling();
+      if ((settled & (1u << wellware::Water)) != 0)
+        this->noteCooling();
     }
     while (Serial3.available())
       Serial3.read();
