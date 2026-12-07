@@ -21,8 +21,8 @@ ATmega8, DIP-28:
 | Signal | Pin |
 | --- | --- |
 | A0, well water, on a buoy at the surface | 23, PC0 |
-| A1, outside air | 24, PC1 |
-| A2, main pump | 25, PC2 |
+| A1, main pump | 24, PC1 |
+| A2, outside air | 25, PC2 |
 | AVCC | 20 |
 | VCC | 7 |
 | GND | 8 and 22 |

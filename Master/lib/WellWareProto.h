@@ -21,8 +21,8 @@ constexpr uint8_t TEMP_RECORD = 3;
 constexpr uint8_t TEMP_LEN = 3 + TEMP_SLOTS * TEMP_RECORD + 1;
 
 // Address 0 is A0 well water, on a buoy at the surface.
-// Address 1 is A1 outside air. Address 2 is A2 main pump.
-enum Slot : uint8_t { Water = 0, Outside = 1, MainPump = 2 };
+// Address 1 is A1 main pump. Address 2 is A2 outside air.
+enum Slot : uint8_t { Water = 0, MainPump = 1, Outside = 2 };
 
 inline uint8_t checksum(const uint8_t *bytes, uint8_t count) {
   uint16_t sum = 0;
@@ -54,7 +54,7 @@ inline bool parseHello(const uint8_t *bytes, uint8_t count, uint8_t &mask) {
 }
 
 // Low nibble of byte 2 is the slot count. Bits 4..6 are the settle mask:
-// bit 4 water, bit 5 outside, bit 6 main pump. A mask of 0 is the early
+// bit 4 water, bit 5 main pump, bit 6 outside. A mask of 0 is the early
 // reading, sent so the screen can show the sensor before it has settled.
 inline void writeTemps(const int16_t temps[TEMP_SLOTS], uint8_t out[TEMP_LEN],
                        uint8_t settledMask = 0) {

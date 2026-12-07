@@ -6,8 +6,8 @@
 #include "Ntc.h"
 #include "Proto.h"
 
-// A0 well water, on a buoy at the surface. A1 outside air.
-// A2 main pump. A3–A5 unused.
+// A0 well water, on a buoy at the surface. A1 main pump.
+// A2 outside air. A3–A5 unused.
 const uint8_t kPins[wellware::TEMP_SLOTS] = {A0, A1, A2};
 
 // Arduino pin 13 is PB5, DIP pin 19. LED to ground, through a resistor.
@@ -45,9 +45,8 @@ int16_t deciFromC(float celsius) {
 }
 
 // The first conversion after a channel change still holds the previous
-// pin. Water is read after the pump, so that leftover sample was enough
-// to keep water outside the 0.5 °C band whenever the other sensors were
-// connected. Discard it, then average.
+// pin. Channels are read A0 water, A1 main pump, A2 outside, so the next
+// water sample follows outside. Discard that conversion, then average.
 int readChannel(uint8_t pin) {
   analogRead(pin);
   long total = 0;

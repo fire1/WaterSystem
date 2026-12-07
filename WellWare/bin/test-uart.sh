@@ -1,6 +1,6 @@
 #!/bin/bash
 # Read a WellWare ATmega8 on USB-serial at 9600 and ask for temperatures.
-# Three NTCs: address 0x00 well water (buoy at the surface), 0x01 outside, 0x02 main pump.
+# Three NTCs: address 0x00 well water (buoy at the surface), 0x01 main pump, 0x02 outside.
 # The wire is binary. Names below are printed on this PC only.
 # Hello is 5 bytes. The 0x02 reply is 13 bytes: mark, 0x02, count 3,
 # then address + int16 for each sensor, then the checksum.
@@ -47,7 +47,7 @@ def read_for(seconds):
     return bytes(buf)
 
 # Printed labels only. The frame carries address bytes 0x00, 0x01, 0x02.
-SLOTS = ("water", "outside", "main pump")
+SLOTS = ("water", "main pump", "outside")
 TEMP_LEN = 13
 
 def checksum(blob):

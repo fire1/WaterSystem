@@ -67,7 +67,7 @@ Hello, 5 bytes:
 | 0 | `0xA5` (not `0xFF`, so it cannot be a distance frame) |
 | 1 | `'H'` |
 | 2 | `'I'` |
-| 3 | connected mask, bit 0 = A0 water, bit 1 = A1 outside, bit 2 = A2 main pump |
+| 3 | connected mask, bit 0 = A0 water, bit 1 = A1 main pump, bit 2 = A2 outside |
 | 4 | checksum, low 8 bits of the sum of the previous bytes |
 
 A hello means the probe is present. The hello can finish before the Mega is listening. A parsed temperature frame also means the probe is present. Until a real temperature arrives, Defrost keeps the air-temperature rule (run the 12 min / 50 min cycle only while the RTC air is at or below 17 °C).
@@ -92,13 +92,13 @@ Temperature frame, 13 bytes. Each reading is a binary address and a big-endian i
 | --- | --- |
 | 0 | `0xA5` |
 | 1 | `0x02` |
-| 2 | low nibble `3` (slot count). Bits 4..6 are the settle mask: bit 4 water, bit 5 outside, bit 6 main pump. All zero means the numbers are the early readings |
+| 2 | low nibble `3` (slot count). Bits 4..6 are the settle mask: bit 4 water, bit 5 main pump, bit 6 outside. All zero means the numbers are the early readings |
 | 3 | address `0x00`, well water |
 | 4–5 | well water, big-endian int16, deci-°C |
-| 6 | address `0x01`, outside air |
-| 7–8 | outside air, big-endian int16, deci-°C |
-| 9 | address `0x02`, main pump |
-| 10–11 | main pump, big-endian int16, deci-°C |
+| 6 | address `0x01`, main pump |
+| 7–8 | main pump, big-endian int16, deci-°C |
+| 9 | address `0x02`, outside air |
+| 10–11 | outside air, big-endian int16, deci-°C |
 | 12 | checksum of the previous bytes |
 
 A missing sensor is `32767`. The well-water sensor is the one that matters: it rides a buoy on the surface. A frame whose address bytes are not `0x00`, `0x01`, `0x02` in that order is dropped.
@@ -109,14 +109,14 @@ Pin 13 (PB5, DIP pin 19) drives an LED to ground through a resistor. The LED lig
 
 Each input is the divider in `Ntc.h`: 10 kΩ from 5 V to the pin, NTC from the pin to ground. The temperature curve is the DS18B20 fit from the Uno accuracy check. Wiring is in [`Ntc.md`](Ntc.md). An ADC reading below 8 or above 1016 means that sensor is missing.
 
-Each channel is shown as soon as it has a valid sample, so a sensor can be checked without waiting. The first ADC conversion after a channel change is discarded: water is measured just after the pump, and that leftover sample was enough to keep water from ever settling once air and the pump were connected. After the reading has stayed within 0.5 °C for 120 seconds the probe sends a smoothed value and sets that channel's settle bit. Until the bit is set the Mega shows the number and does not use it for defrost. Three open or shorted samples in a row clear the channel.
+Readings are sent in this order: A0 well water, A1 main pump, A2 outside air. Each channel is shown as soon as it has a valid sample, so a sensor can be checked without waiting. The first ADC conversion after a channel change is discarded, because it still holds the previous pin. After the reading has stayed within 0.5 °C for 120 seconds the probe sends a smoothed value and sets that channel's settle bit. Until the bit is set the Mega shows the number and does not use it for defrost. Three open or shorted samples in a row clear the channel.
 
-| Pin | Place |
-| --- | --- |
-| A0 | well water, on a buoy at the surface |
-| A1 | outside air |
-| A2 | main pump |
-| A3, A4, A5 | spare |
+| Pin | Address | Place |
+| --- | --- | --- |
+| A0 | `0x00` | well water, on a buoy at the surface |
+| A1 | `0x01` | main pump |
+| A2 | `0x02` | outside air |
+| A3, A4, A5 |  | spare |
 
 ## Freeze schedule
 

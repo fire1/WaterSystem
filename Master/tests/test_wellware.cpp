@@ -46,17 +46,20 @@ TEST(hello_bad_checksum_rejected) {
 }
 
 TEST(temp_roundtrip_and_missing) {
-  int16_t temps[wellware::TEMP_SLOTS] = {42, -25, wellware::TEMP_MISSING};
+  int16_t temps[wellware::TEMP_SLOTS] = {};
+  temps[wellware::Water] = 42;
+  temps[wellware::MainPump] = -25;
+  temps[wellware::Outside] = wellware::TEMP_MISSING;
   uint8_t frame[wellware::TEMP_LEN];
   wellware::writeTemps(temps, frame);
   int16_t out[wellware::TEMP_SLOTS] = {};
   EXPECT_TRUE(wellware::parseTemps(frame, wellware::TEMP_LEN, out));
   EXPECT_EQ(out[wellware::Water], 42);
-  EXPECT_EQ(out[wellware::Outside], -25);
-  EXPECT_FALSE(wellware::tempOk(out[wellware::MainPump]));
+  EXPECT_EQ(out[wellware::MainPump], -25);
+  EXPECT_FALSE(wellware::tempOk(out[wellware::Outside]));
   EXPECT_EQ(frame[3], wellware::Water);
-  EXPECT_EQ(frame[6], wellware::Outside);
-  EXPECT_EQ(frame[9], wellware::MainPump);
+  EXPECT_EQ(frame[6], wellware::MainPump);
+  EXPECT_EQ(frame[9], wellware::Outside);
 }
 
 TEST(temp_bad_address_rejected) {
@@ -82,7 +85,8 @@ TEST(temp_settled_mask_roundtrip) {
   uint8_t settled = 0;
   EXPECT_TRUE(wellware::parseTemps(frame, wellware::TEMP_LEN, out, &settled));
   EXPECT_EQ(out[wellware::Water], 82);
-  EXPECT_EQ(out[wellware::MainPump], -15);
+  EXPECT_EQ(out[wellware::MainPump], 15);
+  EXPECT_EQ(out[wellware::Outside], -15);
   EXPECT_EQ(settled, mask);
 }
 
