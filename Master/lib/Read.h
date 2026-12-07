@@ -37,7 +37,13 @@ private:
   unsigned long wellWareListenUntil = 0;
   bool wellWareHaveTemps = false;
   bool wellWareForceAsk = false;
-  bool wellWareSpanTaken = false;
+  bool wellWareReportAsk = false;
+  // When 0x01 went out. 0 means no distance command is waiting.
+  unsigned long wellSentMs = 0;
+
+  // Idle: nothing on the wire. Sent: 0x01 just written. Done: a distance
+  // frame was taken (distance may be 0). Miss / Stored are set by readWell.
+  enum class WellPass : uint8_t { Idle, Sent, Done, Miss, Stored };
   int16_t wellWareT[wellware::TEMP_SLOTS] = {
       wellware::TEMP_MISSING, wellware::TEMP_MISSING, wellware::TEMP_MISSING};
   unsigned long wellWarePollMs = 0;
@@ -105,13 +111,21 @@ public:
       sensorMain.error = 0;
     }
 
-    // Boot hello and temperature polls share Serial3 with the well sensor.
-    // See WellWare/WellWare.md.
-    this->serviceWellWare();
-
-    if (!this->listeningForHello() &&
-        !sensorWell.done /*&& sensorWell.error < DisableSensorError*/)
+    // The well distance read uses Serial3 first. WellWare asks only after
+    // that reply is in (or the sensor stays silent). See WellWare.md.
+#ifdef WELL_MEASURE_UART_47K
+    if (this->listeningForHello()) {
+      this->serviceWellWare(WellPass::Idle);
+    } else {
+      WellPass pass = WellPass::Idle;
+      if (!sensorWell.done /*&& sensorWell.error < DisableSensorError*/)
+        pass = this->readWell();
+      this->serviceWellWare(pass);
+    }
+#else
+    if (!sensorWell.done /*&& sensorWell.error < DisableSensorError*/)
       this->readWell();
+#endif
 
     if (!sensorMain.done /*&& sensorMain.error < DisableSensorError*/) {
       powerMain.start(TimeoutPowerSlave,
@@ -250,6 +264,16 @@ public:
 
   void expireWorkTimer() { timerWork.expire(); }
 
+  // Home OK: measure both tanks again, then ask WellWare once the well
+  // reply has been taken. WellWare.md.
+  void refreshReadings() {
+    this->wellWareForceAsk = true;
+    this->wellSentMs = 0;
+    this->resetLevels();
+    this->startShortReadTimer();
+    this->isWorkRead = true;
+  }
+
 private:
   //
   // When pumps are on or displays tank levels, this timer will be executed.
@@ -356,69 +380,144 @@ private:
     }
     while (Serial3.available())
       Serial3.read();
-    this->wellWareSpanTaken = true;
+    // A miss counts too, so the next ask waits out its interval.
+    this->wellWarePollMs = millis();
     return answered;
   }
 
-  // Ask the probe for temperatures. One command per span so 0x02 is not
-  // written in the same tick as the ultrasonic 0x01. WellWare.md.
-  // ware.ok 1 forces one ask on the next pass.
-  void serviceWellWare() {
-    this->wellWareSpanTaken = false;
+  // True when Serial3 is not holding a distance command or its reply.
+  bool wellLineSettled(WellPass pass) {
+    if (pass == WellPass::Sent)
+      return false;
+    if (pass == WellPass::Stored || pass == WellPass::Miss)
+      return true;
+    if (Serial3.available())
+      return false;
+    if (this->wellSentMs == 0)
+      return sensorWell.done;
+    return millis() - this->wellSentMs >= 400;
+  }
+
+  unsigned long workReadInterval() const {
+    // Same split as startShortReadTimer: a nearly full main tank is faster.
+    if (this->main < 22)
+      return LevelRefreshTimeWork / 2;
+    return LevelRefreshTimeWork;
+  }
+
+  void reportWellWareAsk(bool answered) {
+    if (!this->wellWareReportAsk)
+      return;
+    this->wellWareReportAsk = false;
+    cmd.print(F("Request:"), answered ? F("answered") : F("no answer"));
+    this->printWellWare();
+  }
+
+  // Idle burst is about to take this span for a well sample.
+  bool wellReadDue() {
+    if (!sensorWell.done)
+      return true;
+    return timerIdle.isExpired() && spanLg.active();
+  }
+
+  // Ask the probe after the well tank, never on the same pass as 0x01.
+  // Home screen / pumps follow each level sample. Idle stays near 30 s.
+  // ware.ok 1 and the home OK button set wellWareForceAsk. WellWare.md.
+  void serviceWellWare(WellPass pass) {
 #ifdef WELL_MEASURE_UART_47K
-    const bool force = this->wellWareForceAsk;
-    this->wellWareForceAsk = false;
-    if (!force) {
-      if (this->listeningForHello()) {
+    if (pass == WellPass::Sent)
+      this->wellSentMs = millis();
+
+    if (this->listeningForHello()) {
+      if (!this->wellWareForceAsk) {
         while (Serial3.available())
           this->noteWellWareByte(static_cast<uint8_t>(Serial3.read()));
         return;
       }
-      // The boot hello can finish before the Mega is listening. Keep
-      // asking. A parsed reply marks the probe present.
-      if (!spanLg.active())
-        return;
-      if (this->wellWarePollMs != 0 &&
-          millis() - this->wellWarePollMs < 30000UL)
-        return;
-      if (this->isWellReadSent && Serial3.available())
-        return;
+      this->wellWareForceAsk = false;
+      this->reportWellWareAsk(this->askWellWare());
+      return;
     }
 
-    const bool answered = this->askWellWare();
-    if (!answered)
-      this->wellWarePollMs = millis();
-    if (force) {
-      cmd.print(F("Request:"), answered ? F("answered") : F("no answer"));
-      this->printWellWare();
+    if (this->wellWareForceAsk) {
+      if (!this->wellLineSettled(pass))
+        return;
+      this->wellWareForceAsk = false;
+      this->wellSentMs = 0;
+      this->reportWellWareAsk(this->askWellWare());
+      return;
     }
+
+    if (!this->wellLineSettled(pass))
+      return;
+
+    // Screen on, or a pump running: the well is read on the work interval.
+    // Take temperatures once that sample is in. A silent sensor still gets
+    // one ask per work interval, after the wait for its frame.
+    if (this->isWorkRead) {
+      if (pass == WellPass::Stored) {
+        this->wellSentMs = 0;
+        this->askWellWare();
+        return;
+      }
+      // A bad frame is not a level. Don't follow every one of those.
+      if (pass == WellPass::Miss) {
+        this->wellSentMs = 0;
+        if (this->wellWarePollMs == 0 ||
+            millis() - this->wellWarePollMs >= this->workReadInterval())
+          this->askWellWare();
+        return;
+      }
+      if (pass == WellPass::Idle && this->wellSentMs != 0 &&
+          millis() - this->wellSentMs >= 400 && !Serial3.available() &&
+          (this->wellWarePollMs == 0 ||
+           millis() - this->wellWarePollMs >= this->workReadInterval())) {
+        this->wellSentMs = 0;
+        this->askWellWare();
+      }
+      return;
+    }
+
+    this->wellSentMs = 0;
+    // Leave the span for the well when a level sample is due.
+    if (this->wellReadDue() || !spanLg.active())
+      return;
+    if (this->wellWarePollMs != 0 &&
+        millis() - this->wellWarePollMs < 30000UL)
+      return;
+    this->askWellWare();
+#else
+    (void)pass;
 #endif
   }
 
   //
-  // Read a well tank.
-  void readWell() {
-    if (this->wellWareSpanTaken || sensorWell.done)
-      return;
+  // Read a well tank. Stored is a new level, Miss is a finished but empty
+  // frame, Sent is 0x01 just written.
+  WellPass readWell() {
+    if (sensorWell.done)
+      return WellPass::Idle;
 
-    uint16_t distance;
+    uint16_t distance = 0;
     //
     // About onReadWellSensorDistance:
     //  Read well sensor has two variants of reading distance.
     //  The default type for the module is not recommended since disturbs main
     //  loop. Soldering 47k Ohm resistor for R19 on the module is HIGHLY
     //  recommended, this will enable UART of the module.
-    if (onReadWellSensorDistance(distance)) {
-      if (distance == 0) {
-        sensorWell.error++;
-        return;
-      }
-      dbg(distance);
-      pushAverage(sensorWell, distance);
-      this->well = sensorWell.average;
-      dbg(F(" AVR "));
-      dbgLn(this->well);
+    const WellPass pass = onReadWellSensorDistance(distance);
+    if (pass != WellPass::Done)
+      return pass;
+    if (distance == 0) {
+      sensorWell.error++;
+      return WellPass::Miss;
     }
+    dbg(distance);
+    pushAverage(sensorWell, distance);
+    this->well = sensorWell.average;
+    dbg(F(" AVR "));
+    dbgLn(this->well);
+    return WellPass::Stored;
   }
 
   //
@@ -516,7 +615,7 @@ private:
    * @param distance
    * @return
    */
-  bool onReadWellSensorDistance(uint16_t &distance) {
+  WellPass onReadWellSensorDistance(uint16_t &distance) {
     distance = 0;
     if (this->isWellReadSent && Serial3.available()) {
       digitalWrite(pinLed, HIGH);
@@ -526,10 +625,10 @@ private:
       if (startByte == wellware::MARK) {
         while (Serial3.available())
           Serial3.read();
-        return false;
+        return WellPass::Idle;
       }
       if (startByte != 255)
-        return true;
+        return WellPass::Done;
 
       dbg(F("WELL /UART/ Receiving "));
 
@@ -547,14 +646,14 @@ private:
       distance = parsed;
 
       digitalWrite(pinLed, LOW);
-      return true; // finish the reading
+      return WellPass::Done; // finish the reading
     } else if (spanLg.active()) {
       Serial3.setTimeout(50);
       Serial3.write(startUartCommand);
       this->isWellReadSent = true;
-      // dbgLn(F(" /UART/ Sending  "));
+      return WellPass::Sent;
     }
-    return false;
+    return WellPass::Idle;
   }
 
 #endif
@@ -566,7 +665,7 @@ private:
    * @param distance
    * @return
    */
-  bool onReadWellSensorDistance(uint16_t &distance) {
+  WellPass onReadWellSensorDistance(uint16_t &distance) {
     digitalWrite(pinWellSend, LOW);
     delayMicroseconds(2);
     digitalWrite(pinWellSend, HIGH);
@@ -581,7 +680,7 @@ private:
       distance = 0;
     else
       distance = (duration * .0343) / 2;
-    return true;
+    return WellPass::Done;
   }
 
 #endif
@@ -619,8 +718,10 @@ private:
 
     uint8_t ask = 0;
     if (cmd.set(F("ware.ok"), ask, F("1 asks WellWare for temperatures."))) {
-      if (ask != 0)
+      if (ask != 0) {
         this->wellWareForceAsk = true;
+        this->wellWareReportAsk = true;
+      }
     }
   }
 };

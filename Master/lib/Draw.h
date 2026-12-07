@@ -98,9 +98,9 @@ private:
         if (this->cursor == 0 && this->displayOn) {
 
             if (this->onClick(pinBtnOk)) {
-                read->expireWorkTimer();  // forcing to read
+                // Tanks first; WellWare follows once that well reply is in.
+                read->refreshReadings();
                 buzz->save();
-                read->startWorkRead();
                 dbgLn(F("Force read..."));
             }
 

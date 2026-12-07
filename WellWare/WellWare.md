@@ -71,11 +71,21 @@ Hello, 5 bytes:
 | 3 | connected mask, bit 0 = A0 water, bit 1 = A1 outside, bit 2 = A2 main pump |
 | 4 | checksum, low 8 bits of the sum of the previous bytes |
 
-A hello means the probe is present. The hello can finish before the Mega is listening. The Mega then asks with `0x02` about every 30 seconds, and a parsed temperature frame means the probe is present. Until a real temperature arrives, Defrost keeps the air-temperature rule (run the 12 min / 50 min cycle only while the RTC air is at or below 17 °C).
+A hello means the probe is present. The hello can finish before the Mega is listening. A parsed temperature frame also means the probe is present. Until a real temperature arrives, Defrost keeps the air-temperature rule (run the 12 min / 50 min cycle only while the RTC air is at or below 17 °C).
+
+## Master ask schedule
+
+The well distance command uses `Serial3` first. WellWare is asked with `0x02` only after that reply has been taken, or after the sensor stays silent. The temperature request does not go out on the same pass as `0x01`.
+
+OK on the home screen, the screen that shows both tank levels, calls `Read::refreshReadings` in `Master/lib/Read.h`. That starts a new level measurement for both tanks, then asks WellWare once the well reply is in.
+
+While that home screen is on, or a pump is running, the well is measured on the work interval: about every 12 s, or every 6 s when the main tank reading is under 22 cm. WellWare follows each of those samples, so it updates at that same pace. With the screen off and both pumps off, WellWare stays on the slower poll, about every 30 s, and only when a well reading is not due. A failed ask still moves `wellWarePollMs`, so a miss does not retry on the next loop.
+
+`ware.ok 1` still forces one ask. During the 6 s boot listen it asks immediately. After that it waits until the well line is free.
 
 ## Temperature reply
 
-When no distance read is in progress, and about every 30 seconds, the Mega flushes pin 15 and sends `0x02`. This ask continues when the boot hello was missed. WellWare drives TX, replies, and releases TX. The Mega does not send `0x01` on that same pass. A frame that starts with `0xA5` is dropped by the distance parser and does not count as a level error.
+The well distance command goes out first. After that reply is taken, or the sensor stays silent, the Mega flushes pin 15 and sends `0x02`. It does not send `0x02` on the same pass as `0x01`. This ask continues when the boot hello was missed. WellWare drives TX, replies, and releases TX. A frame that starts with `0xA5` is dropped by the distance parser and does not count as a level error.
 
 Temperature frame, 13 bytes. Each reading is a binary address and a big-endian int16 in deci-°C. The names are not sent.
 
