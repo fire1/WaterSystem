@@ -133,6 +133,12 @@ public:
         playMelody(MelodyWarn);
     }
 
+    void silence() {
+        noTone(pinTone);
+        currentMelody = nullptr;
+        currentNoteIndex = 0;
+    }
+
 
     void loop() {
         if (currentMelody != nullptr && millis() - noteStartTime >= (currentMelody + currentNoteIndex)->duration) {

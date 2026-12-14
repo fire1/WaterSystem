@@ -207,6 +207,10 @@ private:
    * Info menu
    */
   void infoTime(DrawInterface *dr) {
+    // OK already set edit in Draw::input. Use that press to arm the
+    // session bypass only while the well level is missing.
+    if (dr->isEditing() && read->wellLevelMissing())
+      read->toggleWellBypass();
     dr->noEdit();
     lcd.setCursor(0, 0);
 
@@ -249,6 +253,8 @@ private:
         lcd.setCursor(0, 0);
         lcd.print(F("No clock...     "));
       }
+    } else if (read->ignoreWellLevel()) {
+      lcd.print(F("WELL BYPASS     "));
     } else {
       lcd.write((char)4);
       lcd.print(F("  WORK /   WAIT"));
@@ -298,6 +304,9 @@ private:
   }
 
   void infoWarn(DrawInterface *dr) {
+    // OK clears a sounding alarm. Leaving the screen does not.
+    if (dr->isEditing())
+      rule->acknowledgeAlarm();
     dr->noEdit();
 
     lcd.setCursor(0, 0);

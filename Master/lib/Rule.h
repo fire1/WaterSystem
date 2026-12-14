@@ -108,8 +108,19 @@ public:
 
     if (this->warnCase == "")
       return;
-    dr->warn(MenuWarn_Rule, this->warnCase);
+    // Last-error page, not the wake-up home screen or the interrupt warning.
+    dr->warn(MenuInfo_Warn, this->warnCase);
     this->warnCase = "";
+  }
+
+  /**
+   * OK on the last-error screen. Stops the leak tone. The stored message
+   * stays so the screen can still be read. A new leak can announce again.
+   */
+  void acknowledgeAlarm() {
+    mainTank::leakWatch.clearAlarm();
+    this->leakAnnounced = false;
+    buzz->silence();
   }
 
   /**

@@ -181,7 +181,7 @@ Final gatekeeper on top of mode intent and manual buttons.
 1. **Mutual exclusion** — well and main pumps must never run together; both stop + alarm on conflict.
 2. **Dry run / overfill** — main stops if well ≥ 90 cm or main ≤ 20 cm; well stops if main full.
 3. **Overtime fallback** — if sensors stick: well 15 min (`OPT_WELL_OVERTIME`), main 30 min (`OPT_MAIN_OVERTIME`).
-4. **Cold protection** — no automatic main-pump start below `OPT_PROTECT_COLD` (14 °C RTC) unless that pump ran within the last 2 h (head still warm). The well pump is not blocked. The manual main button is unchanged by that air rule. A WellWare reading of the main pump below 1.5 °C blocks every start of that pump, including the button, and shows `Pump too cold!`.
+4. **Cold protection** — no automatic main-pump start below `OPT_PROTECT_COLD` (14 °C RTC) unless that pump ran within the last 2 h (head still warm). The well pump is not blocked by that air rule. The manual main button is unchanged by it. The 4 °C outside gap, the hourly / six-hour WellWare poll, the 30 cm early well stop, and the 2 °C freeze run are one set: **[Defrost.md](Defrost.md)**. A WellWare reading of the main pump below 1.5 °C blocks every start of that pump, including the button, and shows `Pump too cold!`.
 5. **Daytime** — optional `OPT_DAYTIME_WELL` / `OPT_NIGHTTIME_WELL` via RTC.
 6. **SSR heat** (`Heat.h`) — MF52AT on A9, 5 kΩ from 5 V, NTC to ground. Steinhart–Hart from the MF52 datasheet, self-heat removed, then −10 °C (ADC 553 reads 27 °C, ADC 493 reads 33 °C). Fan from 40 °C, alarm at 80 °C, both pumps off at 90 °C. The well-tank sensors use a separate curve.
 7. **Main tank leak** (`Main.h` + `Rule::handleMainLeak`) — steady-drain rate sampling; night vs day thresholds.
@@ -239,6 +239,7 @@ Startup waits `RULE_START_WAIT` (1.5 s) so sensors can settle before decisions.
 ```
 Master/
 ├── Master.ino          # setup/loop entry
+├── Defrost.md          # 4 °C gap, idle poll, early well stop, 2 °C freeze run
 ├── lib/
 │   ├── Glob.h          # pins, constants, includes
 │   ├── Init.h          # object wiring (DI root)

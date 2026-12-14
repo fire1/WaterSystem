@@ -229,6 +229,8 @@ struct LeakWatch {
   }
 
   bool isAlarm() const { return alarm; }
+
+  void clearAlarm() { alarm = false; }
 };
 
 inline CheckpointState checkpointState{};

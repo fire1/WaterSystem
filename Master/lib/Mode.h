@@ -194,8 +194,20 @@ protected:
     }
 
     //
-    // Turn pump OFF by timeout of mode
-    if (ctrlWell.isOn() && (getWellTimer() >= msTimeToOff)) {
+    // Outside air under 4 °C: end a normal run 10 cm before full so a
+    // later freeze run still has room. Once the surface water is already
+    // freezing, keep the real full mark.
+    const bool coldHeadroom = read->isWellReady() && !read->ignoreWellLevel() &&
+                              read->outsideBelowGap() &&
+                              !read->wellWaterFreezing();
+    const uint8_t fullAt =
+        coldHeadroom ? static_cast<uint8_t>(LevelSensorWellMax + WellColdHeadroomCm)
+                     : LevelSensorWellMax;
+    const bool coldStop =
+        coldHeadroom && read->getWellLevel() <= fullAt;
+
+    // Turn pump OFF by timeout of mode, or early while the air is cold.
+    if (ctrlWell.isOn() && (getWellTimer() >= msTimeToOff || coldStop)) {
       ctrlWell.setOn(false);
       wellState.stop = wellState.timer = millis();
       wellTopOff::state.completeRun();
@@ -213,9 +225,11 @@ protected:
     }
 
     //
-    // Ignore next code when tank is full
-    if (!ctrlWell.isOn() && LevelSensorWellMax >= read->getWellLevel() &&
-        !wellTopOff::state.allowsRun()) {
+    // Ignore next code when tank is full. A dead sensor reads as full;
+    // the time-screen bypass skips that gate for this boot.
+    if (!ctrlWell.isOn() && !read->ignoreWellLevel() &&
+        fullAt >= read->getWellLevel() &&
+        !(fullAt == LevelSensorWellMax && wellTopOff::state.allowsRun())) {
       return;
     }
 
@@ -228,7 +242,7 @@ protected:
     this->warnEdge(this->warnWellFault, false, F("WELL pump FAULT"));
     //
     // Data is not ready, brake the function
-    if (!ctrlWell.isOn() &&
+    if (!ctrlWell.isOn() && !read->ignoreWellLevel() &&
         read->getWellLevel() < LevelSensorBareMax(LevelSensorWellMax)) {
       return;
     }

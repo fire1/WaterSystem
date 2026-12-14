@@ -148,6 +148,9 @@ const uint8_t LevelSensorBothMax = 20;
 // Min value should be +1cm to the bare minimum.
 //  This +1cm is used as a safe margin...
 const uint8_t LevelSensorWellMax = 20;
+// Outside air under 4 °C: stop a normal well run this much sooner
+// (larger distance) so a later freeze run still has room.
+const uint8_t WellColdHeadroomCm = 10;
 const uint8_t LevelSensorMainMax = 20;
 
 //

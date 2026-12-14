@@ -33,7 +33,7 @@ An **Arduino Mega 2560** (Master) runs pumps, UI, RTC scheduling, and safety rul
 - Mutual exclusion, overtime, dry-run / overfill, cold, and SSR thermal protection
 - 16×2 LCD UI, manual pump controls, serial debug commands
 
-Deep firmware notes (pins, modes, protocols): **[Master/AGENTS.md](Master/AGENTS.md)**.
+Deep firmware notes (pins, modes, protocols): **[Master/AGENTS.md](Master/AGENTS.md)**. Cold gap and defrost limits: **[Master/Defrost.md](Master/Defrost.md)**.
 
 ## Repository layout
 

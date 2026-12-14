@@ -62,6 +62,9 @@ private:
   uint8_t well;
   uint8_t main;
 
+  // Session only. Set from the time screen when the well sensor is dead.
+  bool wellRunWithoutLevel = false;
+
   //
   // Well water temperature
   float wellWaterTemp = 0;
@@ -178,6 +181,32 @@ public:
   uint8_t getWellLevel() { return this->well; }
 
   bool isWellReady() { return sensorWell.done; }
+
+  // Same missing case as the home screen [-?-]: no finished sample, and the
+  // stored distance is 0 or past the empty mark.
+  bool wellLevelMissing() {
+    if (sensorWell.done)
+      return false;
+    return this->well == 0 || this->well > LevelSensorWellMin;
+  }
+
+  bool ignoreWellLevel() { return this->wellRunWithoutLevel; }
+
+  // Outside air under 4 °C. A missing reading is not treated as cold.
+  bool outsideBelowGap() const {
+    const int16_t outside = this->wellWareT[wellware::Outside];
+    return wellware::tempOk(outside) && wellware::tempC(outside) < 4.0f;
+  }
+
+  // Surface water already in the freeze cycle (DefrostSched.h FREEZE_C).
+  bool wellWaterFreezing() const {
+    const int16_t water = this->wellWareT[wellware::Water];
+    return wellware::tempOk(water) && wellware::tempC(water) < defrost::FREEZE_C;
+  }
+
+  void toggleWellBypass() {
+    this->wellRunWithoutLevel = !this->wellRunWithoutLevel;
+  }
 
   uint8_t getMainLevel() { return this->main; }
 
@@ -433,8 +462,18 @@ private:
     return timerIdle.isExpired() && spanLg.active();
   }
 
+  // Screen off, no work reads. Below 4 °C (or no outside sample yet) is
+  // hourly. At 4 °C and warmer the air is out of that danger, so the ask
+  // waits six hours. WellWare.md.
+  unsigned long idleWellWareMs() const {
+    const int16_t outside = this->wellWareT[wellware::Outside];
+    if (wellware::tempOk(outside) && !this->outsideBelowGap())
+      return 6UL * 60UL * 60UL * 1000UL;
+    return 60UL * 60UL * 1000UL;
+  }
+
   // Ask the probe after the well tank, never on the same pass as 0x01.
-  // Home screen / pumps follow each level sample. Idle stays near 30 s.
+  // Home screen / pumps follow each level sample.
   // ware.ok 1 and the home OK button set wellWareForceAsk. WellWare.md.
   void serviceWellWare(WellPass pass) {
 #ifdef WELL_MEASURE_UART_47K
@@ -496,7 +535,7 @@ private:
     if (this->wellReadDue() || !spanLg.active())
       return;
     if (this->wellWarePollMs != 0 &&
-        millis() - this->wellWarePollMs < 30000UL)
+        millis() - this->wellWarePollMs < this->idleWellWareMs())
       return;
     this->askWellWare();
 #else

@@ -78,7 +78,7 @@ The well distance command uses `Serial3` first. WellWare is asked with `0x02` on
 
 OK on the home screen, the screen that shows both tank levels, calls `Read::refreshReadings` in `Master/lib/Read.h`. That starts a new level measurement for both tanks, then asks WellWare once the well reply is in.
 
-While that home screen is on, or a pump is running, the well is measured on the work interval: about every 12 s, or every 6 s when the main tank reading is under 22 cm. WellWare follows each of those samples, so it updates at that same pace. With the screen off and both pumps off, WellWare stays on the slower poll, about every 30 s, and only when a well reading is not due. A failed ask still moves `wellWarePollMs`, so a miss does not retry on the next loop.
+While that home screen is on, or a pump is running, the well is measured on the work interval: about every 12 s, or every 6 s when the main tank reading is under 22 cm. WellWare follows each of those samples, so it updates at that same pace. With the screen off and both pumps off, WellWare is asked only when a well reading is not due. If outside air is below 4 °C, or that channel has no reading yet, the ask is once an hour. At 4 °C and warmer it waits six hours, so a cold night is sampled more often than air that is out of danger. A failed ask still moves `wellWarePollMs`, so a miss does not retry on the next loop.
 
 `ware.ok 1` still forces one ask. During the 6 s boot listen it asks immediately. After that it waits until the well line is free.
 
@@ -128,6 +128,8 @@ Thresholds live in `Master/lib/DefrostSched.h`.
 - Main pump below **1.5 °C**: do not start the main pump, from the schedule or from its button. Turning it off is still allowed. A missing pump sensor does not block the start.
 
 A run is 12 minutes, inside the 15 minute well overtime limit. The next run is 15 minutes later, and only while the surface water stays below 2 °C.
+
+While outside air is below 4 °C and the surface water is still at 2 °C or warmer, a normal well run stops at 30 cm (10 cm before the 20 cm full mark) and will not start again until the water drops below that. That leaves room for the freeze run. Once the surface water is below 2 °C, the pump uses the real 20 cm full mark again. A missing outside reading does not apply this early stop.
 
 ## Auto-defrost
 
